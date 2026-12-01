@@ -275,6 +275,9 @@ func (e *Engine) OnRequest(r *Request) Decision {
 
 ## 8. 合规矩阵（规范章 → 控制 → 验收用例）
 
+> 本节是**设计目标**。当前真实覆盖、用例锚点与缺口清单见 [11-compliance-matrix.md](11-compliance-matrix.md)，
+> 那份文档由 `internal/docscheck` 在 CI 里校验（用例必须真实存在）。两边冲突时以实现与用例为准。
+
 | 规范章 | 控制 | 验收用例（必须自动化） |
 |---|---|---|
 | 1.1/1.2 | Scope Resolver | 范围外域名被拒；CDN 回源判 ambiguous；内网 IP 被拒 |

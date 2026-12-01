@@ -3892,6 +3892,16 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "no active task")
 		return
 	}
+	// 报告是交付物：它和导出走同一道 0day 准入门。
+	// 少了这一步，对方只要点"生成报告"就能绕过导出拦截拿到未过门的结论。
+	deliverable, err := s.m.pg.ListFindingsForExport(db.FindingFilter{TaskID: t.ID}, nil)
+	if err != nil {
+		writeErr(w, 500, "读取任务漏洞失败: "+err.Error())
+		return
+	}
+	if !s.enforceFindingGate(w, r, deliverable) {
+		return
+	}
 	findings, _ := t.Store.ListByKind(db.KindFinding, 1000) // 纯漏洞（事实是独立的 KindFact，不进报告）
 	counts := map[string]int{}
 	for _, ty := range []string{"root_domain", "ip", "subdomain", "app", "service", "endpoint"} {

@@ -90,6 +90,12 @@
   重启清零（不是持久账本）。
 - 新增端点 `GET /api/policy/budget`。
 
+- **修复**：`GET /api/report`（任务报告的 Markdown 生成）原来直接渲染全部 finding，
+  绕过了只在导出端点生效的 0day 准入门——「点生成报告」就能拿到未过门的结论。
+  现在报告与导出共用同一道门：未过门 409（逐条原因），`force=1&reason=…` 才放行并记日志。
+- **文档**：新增 `docs/redev/11-compliance-matrix.md`——规范条款 → 控制 → 验收用例的对账表
+  与缺口清单，由 `internal/docscheck` 校验用例锚点真实存在。
+
 ### 测试
 
 - **在线侦察域**：包配置断言（spec.id、无测试账号、`vuln_samples/send_actions=0`、情报源白名单、带外为空、
