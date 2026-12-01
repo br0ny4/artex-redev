@@ -141,3 +141,39 @@ func (s *Server) pgPolicyChain(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "verified": n})
 }
+
+// GET /api/policy/budget — 当前任务/目标的预算余量（值班面板用）。
+//
+// 计数在判定热路径的内存里（policy 包），这里只读快照，不落库：重启后清零是
+// 已知边界（真实作业中挂起/换任务会重新走部署上下文，见 docs/redev/04）。
+func (s *Server) pgPolicyBudget(w http.ResponseWriter, r *http.Request) {
+	eng := policy.Default()
+	if eng == nil {
+		writeJSON(w, 200, map[string]any{
+			"enabled": false,
+			"reason":  "未配置 ARTEX_ENGAGEMENT_FILE：没有预算在执行",
+			"tasks":   []any{},
+		})
+		return
+	}
+	tasks := make([]map[string]any, 0, 8)
+	for _, task := range eng.BudgetTasks() {
+		tasks = append(tasks, map[string]any{
+			"task_id":    task,
+			"attributed": task != "",
+			"lines":      eng.BudgetReport(task),
+		})
+	}
+	resp := map[string]any{
+		"enabled": true,
+		"mode":    eng.Mode(),
+		"pack":    eng.Pack(),
+		"tasks":   tasks,
+		// 诚实说明：L3 请求来自代理，没有任务上下文，只能单独列成"未归因"。
+		"note": "L3 代理请求没有任务上下文时归入“未归因”；计数只在内存中，重启清零",
+	}
+	if e := eng.Engagement(); e != nil {
+		resp["engagement"] = e.ID
+	}
+	writeJSON(w, 200, resp)
+}

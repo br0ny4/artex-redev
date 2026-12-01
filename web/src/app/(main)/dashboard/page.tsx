@@ -9,6 +9,7 @@ import {
   ArrowUpRightIcon,
   BugIcon,
   ClockIcon,
+  GaugeIcon,
   NetworkIcon,
   ShieldCheckIcon,
   TargetIcon,
@@ -30,6 +31,7 @@ import type {
   InterceptPending,
   LLMProfile,
   MCPServer,
+  PolicyBudget,
   PolicyDecision,
   PolicyEngineHold,
   PolicyHold,
@@ -172,6 +174,8 @@ export default function DashboardPage() {
   const [policyHolds, setPolicyHolds] = React.useState<PolicyHold[]>([]);
   const [engineHold, setEngineHold] = React.useState<PolicyEngineHold | null>(null);
   const [policyDecisions, setPolicyDecisions] = React.useState<PolicyDecision[]>([]);
+  // 预算余量：值班要能一眼看出"这个任务还剩多少次请求"（内存计数，重启清零）。
+  const [policyBudget, setPolicyBudget] = React.useState<PolicyBudget | null>(null);
 
   // The task list is the most expensive dashboard source. Poll it independently
   // so a large history cannot hold back every other dashboard panel.
@@ -224,9 +228,10 @@ export default function DashboardPage() {
             api.policyStatus(),
           ]);
         // 判定流水与挂起是"值班面板"数据：慢一点没关系，失败也不能拖垮其它卡片。
-        const [policyHoldData, decisions] = await Promise.all([
+        const [policyHoldData, decisions, budget] = await Promise.all([
           api.policyHolds(false, 50).catch(() => ({ holds: [] as PolicyHold[], engine_hold: undefined })),
           api.policyDecisions(100).catch(() => [] as PolicyDecision[]),
+          api.policyBudget().catch(() => null),
         ]);
         if (!alive) return;
         setFindings(findings);
@@ -240,6 +245,7 @@ export default function DashboardPage() {
         setPolicyHolds(policyHoldData.holds ?? []);
         setEngineHold(policyHoldData.engine_hold ?? null);
         setPolicyDecisions(decisions);
+        setPolicyBudget(budget);
       } catch {
         // Preserve stale data and retry on the next interval.
       } finally {
@@ -526,6 +532,16 @@ export default function DashboardPage() {
   }
 
   // 判定挡下的请求条数（近 100 条流水）——蓝队值班看"平台在拦什么"的入口。
+  // 预算卡：只展示有上限的计数器；用量越接近上限越靠前。
+  const budgetTasks = (policyBudget?.tasks ?? [])
+    .map((task) => {
+      const lines = task.lines.filter((line) => line.limit > 0);
+      const worst = lines.reduce((acc, line) => Math.max(acc, line.limit > 0 ? line.used / line.limit : 0), 0);
+      return { ...task, lines, worst };
+    })
+    .filter((task) => task.lines.length > 0)
+    .sort((a, b) => b.worst - a.worst)
+    .slice(0, 3);
   const blockedRecent = policyDecisions.filter((d) => d.action !== "allow").length;
   const openHolds = policyHolds.filter((h) => h.status !== "resumed").length;
 
@@ -1306,6 +1322,51 @@ export default function DashboardPage() {
             </div>
           )}
         </Card>
+
+        {policy?.enabled && budgetTasks.length > 0 && (
+          <Card className="p-4">
+            <SectionTitle icon={GaugeIcon}>预算余量</SectionTitle>
+            <div className="flex flex-col gap-3">
+              {budgetTasks.map((task) => (
+                <div key={task.task_id || "unattributed"}>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="font-mono text-[10px]">
+                      {task.attributed ? `任务 #${task.task_id}` : "未归因（L3 请求）"}
+                    </span>
+                    <Badge variant="outline" className="text-[9px]">
+                      {task.worst >= 1 ? "已用满" : `${Math.round(task.worst * 100)}%`}
+                    </Badge>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {task.lines.slice(0, 4).map((line) => {
+                      const ratio = line.limit > 0 ? Math.min(1, line.used / line.limit) : 0;
+                      return (
+                        <div key={line.name}>
+                          <div className="flex items-center justify-between text-[9px] text-muted-foreground">
+                            <span>{line.label}</span>
+                            <span className="tabular-nums">
+                              {line.used} / {line.limit} {line.unit}
+                            </span>
+                          </div>
+                          <Progress
+                            value={ratio * 100}
+                            className={
+                              ratio >= 1 ? "h-1 [&>div]:bg-red-500" : ratio >= 0.8 ? "h-1 [&>div]:bg-amber-500" : "h-1"
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                    {task.lines.length > 4 && (
+                      <div className="text-[9px] text-muted-foreground">还有 {task.lines.length - 4} 项…</div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {policyBudget?.note && <div className="mt-2 text-[9px] text-muted-foreground">{policyBudget.note}</div>}
+          </Card>
+        )}
       </div>
     </div>
   );

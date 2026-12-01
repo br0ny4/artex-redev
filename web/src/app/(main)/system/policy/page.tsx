@@ -25,13 +25,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import type { PolicyDecision, PolicyEngineHold, PolicyHold, PolicyStatus } from "@/lib/types";
+import type {
+  PolicyBudget,
+  PolicyBudgetTask,
+  PolicyDecision,
+  PolicyEngineHold,
+  PolicyHold,
+  PolicyStatus,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 function fmtTime(ts?: string | null) {
@@ -62,6 +70,10 @@ const reasonLabel: Record<string, string> = {
   WINDOW_CLOSED: "授权窗口外",
 };
 
+function budgetTaskLabel(task: PolicyBudgetTask) {
+  return task.attributed ? `任务 #${task.task_id}` : "未归因（L3 代理请求）";
+}
+
 export default function PolicyPage() {
   const [status, setStatus] = React.useState<PolicyStatus | null>(null);
   const [holds, setHolds] = React.useState<PolicyHold[]>([]);
@@ -70,16 +82,23 @@ export default function PolicyPage() {
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
   const [chain, setChain] = React.useState<{ ok: boolean; verified?: number; error?: string } | null>(null);
+  const [budget, setBudget] = React.useState<PolicyBudget | null>(null);
   const [answering, setAnswering] = React.useState<PolicyHold | null>(null);
   const [answerText, setAnswerText] = React.useState("");
 
   const load = React.useCallback(async () => {
     try {
-      const [st, h, d] = await Promise.all([api.policyStatus(), api.policyHolds(), api.policyDecisions(100)]);
+      const [st, h, d, b] = await Promise.all([
+        api.policyStatus(),
+        api.policyHolds(),
+        api.policyDecisions(100),
+        api.policyBudget().catch(() => null),
+      ]);
       setStatus(st);
       setHolds(h.holds);
       setEngineHold(h.engine_hold);
       setDecisions(d);
+      setBudget(b);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "加载规范执行状态失败");
     } finally {
@@ -302,6 +321,64 @@ export ARTEX_ENGAGEMENT_FILE=/etc/artex/engagement.yaml
           )}
         </CardContent>
       </Card>
+
+      {status?.enabled && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">预算余量</CardTitle>
+            <CardDescription>
+              规范 5.3 的计数器（只增不减）。计数在判定热路径的内存里，重启清零；L3 代理请求没有任务上下文时单独列。
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {!budget || budget.tasks.length === 0 ? (
+              <p className="py-4 text-center text-sm text-muted-foreground">还没有任何预算被使用</p>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {budget.tasks.map((task) => (
+                  <div key={task.task_id || "unattributed"} className="rounded-lg border p-3">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="font-mono text-xs">{budgetTaskLabel(task)}</span>
+                      <Badge variant="outline" className="text-[10px]">
+                        {task.attributed ? "按任务" : "共享"}
+                      </Badge>
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      {task.lines
+                        .filter((line) => line.limit > 0)
+                        .map((line) => {
+                          const ratio = line.limit > 0 ? Math.min(1, line.used / line.limit) : 0;
+                          return (
+                            <div key={line.name}>
+                              <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                                <span>{line.label}</span>
+                                <span className={cn("tabular-nums", line.remaining <= 0 && "text-red-500")}>
+                                  {line.used} / {line.limit} {line.unit}
+                                </span>
+                              </div>
+                              <Progress
+                                value={ratio * 100}
+                                className={cn(
+                                  "h-1",
+                                  ratio >= 1
+                                    ? "[&>div]:bg-red-500"
+                                    : ratio >= 0.8
+                                      ? "[&>div]:bg-amber-500"
+                                      : "[&>div]:bg-emerald-500",
+                                )}
+                              />
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {budget?.note && <p className="mt-2 text-[10px] text-muted-foreground">{budget.note}</p>}
+          </CardContent>
+        </Card>
+      )}
 
       <Tabs defaultValue="holds">
         <TabsList>

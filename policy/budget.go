@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"sort"
 	"sync"
 )
 
@@ -149,4 +150,131 @@ func (b *Budget) Snapshot(k BudgetKey) map[string]float64 {
 		}
 	}
 	return out
+}
+
+// budgetCounterOrder 是报表的稳定顺序：先规范 5.3 原表的计数，再第三章派生的执行上限。
+var budgetCounterOrder = []string{
+	"total_requests_per_task",
+	"vuln_samples",
+	"send_actions",
+	"pii_active_fetch",
+	"internal_lateral_hosts",
+	"test_accounts",
+	"scanner_burst_max",
+	"response_body_max_mb",
+	"rate_rps_per_host",
+	"concurrency_per_host",
+	"retry_max",
+}
+
+var budgetCounterLabels = map[string]string{
+	"total_requests_per_task": "请求次数",
+	"vuln_samples":            "漏洞样本组",
+	"send_actions":            "主动发送动作",
+	"pii_active_fetch":        "PII 主动读取",
+	"internal_lateral_hosts":  "内网横向主机",
+	"test_accounts":           "测试账号",
+	"scanner_burst_max":       "扫描器突发",
+	"response_body_max_mb":    "响应体上限",
+	"rate_rps_per_host":       "速率",
+	"concurrency_per_host":    "并发",
+	"retry_max":               "重试",
+}
+
+var budgetCounterUnits = map[string]string{
+	"total_requests_per_task": "次",
+	"vuln_samples":            "组",
+	"send_actions":            "次",
+	"pii_active_fetch":        "条",
+	"internal_lateral_hosts":  "台",
+	"test_accounts":           "个",
+	"scanner_burst_max":       "次/分钟",
+	"response_body_max_mb":    "MB",
+	"rate_rps_per_host":       "rps",
+	"concurrency_per_host":    "个",
+	"retry_max":               "次",
+}
+
+// BudgetLine 是某任务在某个计数器上的余量（跨 host 累加）。
+//
+// 用于仪表盘/API：值班要能一眼看出"这个任务还剩多少次请求"。Remaining=-1 表示不限。
+type BudgetLine struct {
+	Name      string  `json:"name"`
+	Label     string  `json:"label"`
+	Unit      string  `json:"unit"`
+	Limit     float64 `json:"limit"`
+	Used      float64 `json:"used"`
+	Remaining float64 `json:"remaining"`
+	Unlimited bool    `json:"unlimited"`
+}
+
+// Tasks 返回出现过计数的任务键（去重；空串表示 L3 代理请求未归因到任务）。
+func (b *Budget) Tasks() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	seen := map[string]bool{}
+	out := make([]string, 0, len(b.used))
+	for k := range b.used {
+		if seen[k.Task] {
+			continue
+		}
+		seen[k.Task] = true
+		out = append(out, k.Task)
+	}
+	sort.Strings(out)
+	// 未归因的放在最后，避免它出现在任务清单最上面。
+	for i, t := range out {
+		if t == "" {
+			out = append(out[:i], out[i+1:]...)
+			out = append(out, "")
+			break
+		}
+	}
+	return out
+}
+
+// Report 汇总某任务在所有 host 上的用量。只返回有上限或有使用的计数器。
+func (b *Budget) Report(task string) []BudgetLine {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]BudgetLine, 0, len(budgetCounterOrder))
+	for _, name := range budgetCounterOrder {
+		lim, ok := b.limits[name]
+		used := 0.0
+		for k, m := range b.used {
+			if k.Task != task {
+				continue
+			}
+			used += m[name]
+		}
+		limited := ok && lim > 0
+		if !limited && used == 0 {
+			continue
+		}
+		line := BudgetLine{Name: name, Label: budgetCounterLabels[name], Unit: budgetCounterUnits[name], Limit: lim, Used: used, Remaining: -1, Unlimited: !limited}
+		if limited {
+			line.Remaining = lim - used
+			if line.Remaining < 0 {
+				line.Remaining = 0
+			}
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// BudgetTasks 返回有计数的任务键（供仪表盘列出"哪些任务用过预算"）。
+func (e *Engine) BudgetTasks() []string {
+	if e == nil || e.budget == nil {
+		return nil
+	}
+	return e.budget.Tasks()
+}
+
+// BudgetReport 返回某任务的预算余量（跨 host 累加）。
+func (e *Engine) BudgetReport(task string) []BudgetLine {
+	if e == nil || e.budget == nil {
+		return nil
+	}
+	return e.budget.Report(task)
 }

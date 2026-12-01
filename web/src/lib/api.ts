@@ -77,6 +77,7 @@ import type {
   NotificationDelivery,
   NotificationFilter,
   NotificationMeta,
+  PolicyBudget,
   PolicyDecision,
   PolicyEngineHold,
   PolicyHold,
@@ -1268,6 +1269,7 @@ export const api = {
   // ---- intercept rules ----
   // ---- 规范执行层 ----
   policyStatus: () => get<PolicyStatus>("/policy/status"),
+  policyBudget: () => get<PolicyBudget>("/policy/budget"),
   policyDecisions: (limit = 100) =>
     get<{ decisions: PolicyDecision[] | null; count: number }>(`/policy/decisions?limit=${limit}`).then((r) =>
       arr(r.decisions),

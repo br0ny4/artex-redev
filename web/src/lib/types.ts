@@ -1694,6 +1694,32 @@ export interface PolicyStatus {
 }
 
 /** 一条判定审计（只写不改，靠 hash chain 保证不被篡改）。 */
+export interface PolicyBudgetLine {
+  name: string;
+  label: string;
+  unit: string;
+  limit: number;
+  used: number;
+  remaining: number;
+  unlimited: boolean;
+}
+
+export interface PolicyBudgetTask {
+  task_id: string;
+  attributed: boolean;
+  lines: PolicyBudgetLine[];
+}
+
+export interface PolicyBudget {
+  enabled: boolean;
+  reason?: string;
+  mode?: string;
+  pack?: string;
+  engagement?: string;
+  note?: string;
+  tasks: PolicyBudgetTask[];
+}
+
 export interface PolicyDecision {
   id: number;
   ts: string;

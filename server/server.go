@@ -674,6 +674,7 @@ func (s *Server) Handler() http.Handler {
 
 	// 规范执行层：状态 / 判定审计 / 审计链校验（默认走 JWT 鉴权）。
 	mux.HandleFunc("GET /api/policy/status", s.pgPolicyStatus)
+	mux.HandleFunc("GET /api/policy/budget", s.pgPolicyBudget)
 	mux.HandleFunc("GET /api/policy/decisions", s.pgPolicyDecisions)
 	mux.HandleFunc("GET /api/policy/chain", s.pgPolicyChain)
 	mux.HandleFunc("GET /api/policy/holds", s.pgPolicyHolds)

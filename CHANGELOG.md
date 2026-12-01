@@ -83,6 +83,13 @@
   （`online-browser-pentest`，读预算 4000/任务、3 rps、并发 2、扫描器突发 0）与部署模板。
   已知缺口：CDP 直连时页面请求绕开代理，L3 看不到页面发了什么——浏览器必须挂录制代理。
 
+- **预算余量可观测**：`policy/budget.go` 增加 `BudgetLine`/`Report`/`Tasks`（跨 host 累加，
+  `Remaining=-1` 表示不限），`GET /api/policy/budget` 返回按任务的计数器（请求/漏洞样本/发送动作/
+  PII/测试账号/扫描器突发…）的 `limit`/`used`/`remaining`；L3 代理请求没有任务上下文，单独列为
+  "未归因（共享）"。仪表盘与 `/system/policy` 增加预算进度卡。诚实边界：计数在判定热路径的内存里，
+  重启清零（不是持久账本）。
+- 新增端点 `GET /api/policy/budget`。
+
 ### 测试
 
 - **在线侦察域**：包配置断言（spec.id、无测试账号、`vuln_samples/send_actions=0`、情报源白名单、带外为空、
