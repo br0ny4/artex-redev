@@ -57,6 +57,10 @@ type RuntimeConfig struct {
 	// HostBoundary 覆盖宿主机边界的默认宽松度。只影响"离线域放宽什么"，
 	// 不影响"宿主机破坏类动作始终拒"（那部分不可配置）。
 	HostBoundary *HostBoundaryConfig `yaml:"host_boundary,omitempty" json:"host_boundary,omitempty"`
+
+	// Browser 是浏览器工具（CDP/Playwright MCP）的动作判定开关。默认关闭：
+	// 浏览器能绕过 L1/L3（CDP 可直连），不显式启用就不该让它的动作裸奔。
+	Browser *BrowserConfig `yaml:"browser,omitempty" json:"browser,omitempty"`
 }
 
 // HostBoundaryConfig 是离线/本地域的宿主机边界宽松度。指针=nil 表示未声明，按离线域
@@ -66,6 +70,14 @@ type HostBoundaryConfig struct {
 	AllowLoopback             *bool `yaml:"allow_loopback,omitempty" json:"allow_loopback,omitempty"`
 	AllowInlineInterpreters   *bool `yaml:"allow_inline_interpreters,omitempty" json:"allow_inline_interpreters,omitempty"`
 	AllowExecutingScopedFiles *bool `yaml:"allow_executing_scoped_files,omitempty" json:"allow_executing_scoped_files,omitempty"`
+}
+
+// BrowserConfig 是浏览器动作判定的策略。指针=nil 表示未声明：enabled 默认 false，
+// allow_evaluate_script 默认 false（页面脚本默认禁），write_requires_test_account 默认 true。
+type BrowserConfig struct {
+	Enabled                  *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	AllowEvaluateScript      *bool `yaml:"allow_evaluate_script,omitempty" json:"allow_evaluate_script,omitempty"`
+	WriteRequiresTestAccount *bool `yaml:"write_requires_test_account,omitempty" json:"write_requires_test_account,omitempty"`
 }
 
 // EngagementRequirements 是"部署上下文填什么才算完整"的域包声明。

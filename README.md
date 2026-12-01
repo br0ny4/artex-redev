@@ -74,16 +74,17 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 
 ## 进展与计划
 
-> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-11-24（`bounty-recon` 在线侦察域包）。
+> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-12-01（`browser-pentest` 浏览器动作判定）。
 > 状态：✅ 已完成 · 🚧 进行中 · 📋 计划中
 
 ### 当前状态
 
 - **版本线**：Fork-0.3.0 已发布（5 平台二进制 + GHCR 多架构镜像）；`main` 持续迭代，发布按需打 tag。
-- **域包（5 个）**：`web-pentest`（在线测试）、`bounty-recon`（在线侦察，只看不动）、
-  `binary-re`（离线逆向）、`source-audit`（源码审计）、`malware-triage`（样本分诊）。
-- **执行层**：L1 命令出口（含宿主机边界）、L2 出网收口、L3 请求/响应判定、预算与 Stop-All、
-  哈希链判定审计；未配置 engagement 时保持上游行为。
+- **域包（6 个）**：`web-pentest`（在线测试）、`bounty-recon`（在线侦察，只看不动）、
+  `browser-pentest`（浏览器/单页应用）、`binary-re`（离线逆向）、`source-audit`（源码审计）、
+  `malware-triage`（样本分诊）。
+- **执行层**：L1 命令出口（含宿主机边界）、浏览器动作出口（只读/写/脚本三分类）、
+  L2 出网收口、L3 请求/响应判定、预算与 Stop-All、哈希链判定审计；未配置 engagement 时保持上游行为。
 - **证据链**：三道准入门（PoC 可复现 ≥2 次 / 反例 ≥5 条 / 跨源撞车 ≥3 次且复核留痕）；
   候选与逐跳可达性工件（证据由平台核对，不采信自称）。
 - **前端**：`/system/policy` 规范执行操作台、仪表盘停止横幅与拦截统计、漏洞详情「准入」页、
@@ -100,16 +101,16 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 | P1.7 | `/api/auth/init` 一次性 setup token + 前端配合 | ✅ |
 | P2 | 离线域包：`binary_re`、`source_audit`、`malware_triage`；离线域只守宿主机边界 | ✅ |
 | P2.5 | 0day 流水线：候选 → 可达性 → 触发验证 → **三道准入门**（PoC 可复现 + ≥5 条反例 + ≥3 次跨源撞车比对） | ✅ 门与候选均落地（[08](docs/redev/08-0day-pipeline.md)） |
-| P3 | 在线域包：`web_pentest` ✅、`bounty_recon`（侦察，只看不动）✅、CDP 浏览器分析 | 🚧 CDP 未开始 |
+| P3 | 在线域包：`web_pentest` ✅、`bounty_recon`（侦察，只看不动）✅、`browser_pentest` + CDP 浏览器动作判定 ✅（WebSocket 帧捕获仍缺） | ✅ |
 | P4 | 蓝队域包（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104） | 📋 |
 
 ### 下一步（按优先级）
 
-1. **CDP 浏览器分析**：`chrome-devtools-mcp` + `playwright-mcp` 组合，覆盖登录态、前端 API
-   挖掘、JS 去混淆；WebSocket 帧捕获缺工具，需要小 CDP shim。
-2. **预算余量进仪表盘**：值班要能一眼看出"这个任务还剩多少次请求"。
-3. **合规矩阵端到端**：越界/停止/清理/报告脱敏的完整链路用例。
-4. **L2 netns 自动化**：把 `deploy/egress-lockdown` 从"建议"变成 compose 默认。
+1. **预算余量进仪表盘**：值班要能一眼看出"这个任务还剩多少次请求"。
+2. **合规矩阵端到端**：越界/停止/清理/报告脱敏的完整链路用例。
+3. **L2 netns 自动化**：把 `deploy/egress-lockdown` 从"建议"变成 compose 默认。
+4. **CDP WebSocket 帧捕获**：现在的 `chrome-devtools-mcp` 没有帧级接口，需要小 CDP shim
+   （`Network.webSocketFrameReceived`）才能把 WS 业务也纳入 L3。
 
 已落地的实现与"为什么这么定"记录在 [`docs/redev/05-decisions.md`](docs/redev/05-decisions.md)；
 设计细节见 [`docs/redev/04-policy-engine.md`](docs/redev/04-policy-engine.md)。
@@ -289,6 +290,28 @@ export ARTEX_ENGAGEMENT_FILE=./policy/bounty-recon/deployment-context.yaml
 - **更慢的读**：默认 4000 次/任务、3 rps、并发 2；扫描器（nuclei/nmap/masscan/zmap…）默认禁用。
 - **通配授权**：`*.example.com` 按 scope 规则匹配，归属不明仍按范围外、必要时全量停止。
 
+### 3.10 浏览器 / 单页应用测试（browser-pentest 域包）
+
+浏览器工具不走 shell，CDP 还可能直连浏览器——不判就是一条绕过执行层的通道。浏览器出口
+单独判定：只读动作放行、写动作要测试账号、页面脚本只准只读取证写法、未知工具一律拒。
+
+```bash
+cp policy/browser-pentest/deployment-context.example.yaml policy/browser-pentest/deployment-context.yaml
+# 填登录态测试资产（app.example.com / api.example.com）与 2 个测试账号
+export ARTEX_ENGAGEMENT_FILE=./policy/browser-pentest/deployment-context.yaml
+./artex                                # 启动日志会打印 pack=browser-pentest
+```
+
+- **动作三分类**：`take_snapshot`/`navigate_page` 等只读；`click`/`fill`/`submit` 等写动作；
+  `evaluate_script`/`browser_run_code` 是脚本。未知工具先拒，登记分类后再放行。
+- **脚本只读取证**：`console.log`/读 DOM 可以；出现 `fetch(`、`localStorage.setItem`、
+  `document.cookie=`、表单提交等写痕迹直接拒。
+- **写动作要账号**：没有 `test_accounts` 就拒（`R5_not_test_account`）；按钮文案命中
+  删除/注销/支付/提现这类红线也拒（中文文案靠补充词表兜底）。
+- **必须挂录制代理**：CDP 直连时页面请求绕开代理，L3 范围/预算/响应判定全部失效。
+  把浏览器代理指向 ARTEX 录制代理，否则只剩动作判定一层。
+- **边界**：WebSocket 帧级流量还抓不到（需 CDP shim），前端 0day 的"能点不能看"是已知缺口。
+
 ### 4. 锁定出网（L2，强烈建议）
 
 只靠代理挡不住 `nmap`/裸 TCP。把容器出口收口到唯一代理：
@@ -305,12 +328,14 @@ docker compose -f docker-compose.yml -f deploy/egress-lockdown/docker-compose.eg
 agent/       Agent 运行时：目标拆解 → 规划 → 执行 → 复测
 policy/      规范执行层：范围/语义分级/预算/命令/响应检查/审计（纯 Go，可单测）
              web-pentest/  在线测试域包（授权范围/测试账号/扫描器审批）
+             bounty-recon/ 在线侦察域包（只看不动/情报源只读/扫描器突发 0）
+             browser-pentest/ 浏览器域包（动作只读/写/脚本三分类，写需测试账号）
              binary-re/    离线二进制分析域包（情报回源白名单/禁宿主模拟器/送检审批）
              source-audit/ 源码审计域包（目录清单授权/零出网/禁外传命令）
              malware-triage/ 样本分诊域包（一律不执行样本/情报回源/批量分诊预算）
              patterns/secret.txt   敏感特征（RE2）
 traffic/     录制代理（mitmproxy）+ L3 判定出口
-guard/       工具调用前置钩子（L1）
+guard/       工具调用前置钩子（L1：命令出口 + 浏览器动作出口）
 intercept/   可配置拦截规则 + 人工审批
 db/          PostgreSQL（schema.sql 幂等迁移）
 server/      HTTP API / 任务引擎 / MCP 编排 / 通知 / 策略 API

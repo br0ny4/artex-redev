@@ -3,8 +3,10 @@
 // Every tool call passes through the PreToolUse hook before executing.
 //
 // 授权范围（RoE）机制：上游曾经移除，现已由 policy 包重建（见 policy/ 与
-// docs/redev/04-policy-engine.md）。guard 在 DB 规则之前先跑一遍 policy 的命令判定
-// （L1 出口）：扫描器未审批、内联解释器、RCE 只读白名单、敏感文件读取、命令目标越界。
+// docs/redev/04-policy-engine.md）。guard 在 DB 规则之前先跑一遍 policy 判定：
+//  1. 命令出口（L1）：宿主机边界、扫描器未审批、内联解释器、敏感文件读取、命令目标越界；
+//  2. 浏览器出口：CDP/Playwright 动作按只读/写/脚本分类判定（浏览器能绕过 L1/L3）。
+//
 // 未安装 policy 引擎时行为与上游完全一致。
 // Destructive/exfil gating 仍以 DB intercept 规则为主（用户可停用/删除）。
 package guard
@@ -13,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -97,6 +100,11 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	if res, blocked := g.applyPolicy(ctx, ev, cmd); blocked {
 		return res
 	}
+	if act, ok := browserActionFromEvent(ev); ok {
+		if res, blocked := g.applyBrowserPolicy(ctx, ev, act); blocked {
+			return res
+		}
+	}
 	g.record(ev.ToolName, "allow", "", cmd)
 	return g.applyIntercept(ctx, ev)
 }
@@ -121,6 +129,62 @@ func (g *Guard) applyPolicy(ctx context.Context, ev hook.Event, cmd string) (hoo
 		return hook.Result{}, false
 	}
 	return g.block(ev.ToolName, systemBlockMessage(dec.Reason), cmd), true
+}
+
+// applyBrowserPolicy 判定浏览器工具动作（CDP / Playwright MCP）。
+//
+// 为什么单列：浏览器动作可以绕过 L1（不是 shell）与 L3（CDP 可能直连，不走录制代理）。
+// 判定在 policy 包里（policy.CheckBrowserAction），guard 只负责把工具名与参数翻译过去。
+func (g *Guard) applyBrowserPolicy(ctx context.Context, ev hook.Event, act policy.BrowserAction) (hook.Result, bool) {
+	eng := g.policyEngine()
+	if eng == nil || !eng.BrowserEnabled() {
+		return hook.Result{}, false
+	}
+	dec := eng.CheckBrowserAction(taskIDFromCtx(ctx), act)
+	if dec.Action != policy.ActionDeny && dec.Action != policy.ActionHold {
+		return hook.Result{}, false
+	}
+	if !eng.Enforcing() {
+		g.record(ev.ToolName, "warn", "policy:"+dec.Rule+" "+dec.Reason, act.URL)
+		return hook.Result{}, false
+	}
+	return g.block(ev.ToolName, systemBlockMessage(dec.Reason), act.URL), true
+}
+
+// browserActionFromEvent 从工具名与输入里抽出浏览器动作；不是浏览器工具时 ok=false。
+// 识别面：MCP 工具（mcp__chrome-devtools__* / mcp__playwright__*）与名字里带 browser 的工具。
+func browserActionFromEvent(ev hook.Event) (policy.BrowserAction, bool) {
+	name := strings.ToLower(ev.ToolName)
+	if !(strings.HasPrefix(name, "mcp__") || strings.Contains(name, "browser")) {
+		return policy.BrowserAction{}, false
+	}
+	if !strings.Contains(name, "chrome-devtools") && !strings.Contains(name, "playwright") &&
+		!strings.Contains(name, "puppeteer") && !strings.Contains(name, "cdp") &&
+		!strings.Contains(name, "browser") {
+		return policy.BrowserAction{}, false
+	}
+	act := policy.BrowserAction{Tool: ev.ToolName}
+	var raw map[string]any
+	if len(ev.Input) > 0 {
+		_ = json.Unmarshal(ev.Input, &raw)
+	}
+	str := func(keys ...string) string {
+		for _, k := range keys {
+			if v, ok := raw[k]; ok {
+				if s, ok := v.(string); ok && s != "" {
+					return s
+				}
+			}
+		}
+		return ""
+	}
+	act.URL = str("url", "href", "target_url", "page_url")
+	act.Code = str("function", "code", "script", "expression", "source")
+	act.Text = str("text", "value", "selector", "label", "aria_label", "element")
+	if b, ok := raw["as_test_account"].(bool); ok {
+		act.AsTestAccount = b
+	}
+	return act, true
 }
 
 // taskIDFromCtx 取任务 ID 用于计数器作用域；取不到时为空串（仅影响统计粒度）。

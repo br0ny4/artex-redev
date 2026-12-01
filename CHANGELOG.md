@@ -72,6 +72,17 @@
   与代理环境。漏写 `runtime` 按在线域（最严）处理。`GET /api/policy/status` 新增
   `traffic_capture_required`，`/system/policy` 显示"强制开启/可关闭"。
 
+- **浏览器动作出口 + `browser-pentest` 域包（CDP / Playwright）**：浏览器不是 shell，也不一定走录制代理
+  （CDP 可直连），因此单独加一层判定（`policy/browser.go` + guard 的 `applyBrowserPolicy`）。
+  动作分四类：只读（快照/导航/网络列表/截图）按 scope 放行；写（点击/填写/按键/上传/提交）
+  需要测试账号且文案过语义判定；脚本（`evaluate_script`/`browser_run_code`）只允许只读取证写法，
+  出现 `fetch(`/`localStorage.setItem`/`document.cookie=`/表单提交等写痕迹即拒；未知工具一律拒（先登记再放行）。
+  中文按钮文案（"确认注销"/"立即支付"）由 `browserLabelRisks` 兜底。导航目标先判 scheme 再判主机
+  （`file:`/`chrome:`/`data:` 直接拒，内网/元数据 `R4_internal_lateral`，归属不明仍全量停止）。
+  `runtime.browser` 未声明即关闭（任何浏览器工具都拒）。新增 `policy/browser-pentest/` 域包
+  （`online-browser-pentest`，读预算 4000/任务、3 rps、并发 2、扫描器突发 0）与部署模板。
+  已知缺口：CDP 直连时页面请求绕开代理，L3 看不到页面发了什么——浏览器必须挂录制代理。
+
 ### 测试
 
 - **在线侦察域**：包配置断言（spec.id、无测试账号、`vuln_samples/send_actions=0`、情报源白名单、带外为空、

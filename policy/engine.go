@@ -42,8 +42,9 @@ type Engine struct {
 	eng            *Engagement
 	mode           string // hard | warn
 
-	offline bool         // 离线/本地分析域包
-	hb      hostBoundary // 宿主机边界宽松度（离线域默认宽松）
+	offline bool          // 离线/本地分析域包
+	hb      hostBoundary  // 宿主机边界宽松度（离线域默认宽松）
+	browser browserPolicy // 浏览器动作判定（默认禁用）
 
 	mu    sync.Mutex
 	holds map[string]string // taskKey → 挂起原因（任务级，供测试/未来按任务挂起）
@@ -107,7 +108,7 @@ func New(cfg *Config, lex *Lexicon, eng *Engagement, resolver Resolver) (*Engine
 		cfg: cfg, lex: lex, cls: NewClassifier(lex, cfg.Semantics),
 		scope: scope, budget: NewBudget(cfg.Budget), secretPatterns: patterns,
 		eng: eng, mode: mode, holds: map[string]string{},
-		offline: offline, hb: resolveHostBoundary(cfg, offline),
+		offline: offline, hb: resolveHostBoundary(cfg, offline), browser: resolveBrowserPolicy(cfg),
 	}
 	e.budget.ApplyOverrides(engOverrides(eng))
 	return e, nil
@@ -130,6 +131,29 @@ func offlineDomain(cfg *Config) bool {
 }
 
 // hostBoundary 是解析后的宿主机边界宽松度（离线域默认宽松，可被 yaml 覆盖）。
+type browserPolicy struct {
+	enabled           bool
+	allowEval         bool
+	writeNeedsAccount bool
+}
+
+func resolveBrowserPolicy(cfg *Config) browserPolicy {
+	bp := browserPolicy{writeNeedsAccount: true}
+	if cfg == nil || cfg.Runtime.Browser == nil {
+		return bp
+	}
+	if cfg.Runtime.Browser.Enabled != nil {
+		bp.enabled = *cfg.Runtime.Browser.Enabled
+	}
+	if cfg.Runtime.Browser.AllowEvaluateScript != nil {
+		bp.allowEval = *cfg.Runtime.Browser.AllowEvaluateScript
+	}
+	if cfg.Runtime.Browser.WriteRequiresTestAccount != nil {
+		bp.writeNeedsAccount = *cfg.Runtime.Browser.WriteRequiresTestAccount
+	}
+	return bp
+}
+
 type hostBoundary struct {
 	allowLoopback   bool
 	allowInline     bool

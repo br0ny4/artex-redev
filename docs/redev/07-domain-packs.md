@@ -1,8 +1,8 @@
 # 07 · 域包（domain pack）：同一套执行层，不同域策略
 
-> 状态：web-pentest ✅ / bounty-recon ✅ / binary-re ✅ / source-audit ✅ / malware-triage ✅
-> 代码：`policy/embed.go`、`policy/{web-pentest,bounty-recon,binary-re,source-audit,malware-triage}/`、
-> `policy/packs_test.go`
+> 状态：web-pentest ✅ / bounty-recon ✅ / browser-pentest ✅ / binary-re ✅ / source-audit ✅ / malware-triage ✅
+> 代码：`policy/embed.go`、`policy/{web-pentest,bounty-recon,browser-pentest,binary-re,source-audit,malware-triage}/`、
+> `policy/browser.go`、`policy/packs_test.go`
 
 ## 1. 为什么要域包
 
@@ -23,6 +23,9 @@
 | 出网 | 报告通道 + dnslog/collaborator | 情报回源白名单（VT/MB/OTX），其余全禁 |
 | 关键红线 | R1 破坏性、R8 外传、R10 凭据复用 | R8 产物出网、R12 未授权上传、R13 宿主机执行 |
 | 预算重点 | 请求数/速率/样本数/PII 条数 | 情报查询次数（默认 200/任务，1 rps） |
+
+第五个包 `browser-pentest` 面向浏览器/单页应用测试：与 `web-pentest` 共用在线执行层，
+差异只在浏览器工具出口（动作三分类 + 脚本只读 + 写动作需测试账号），细节见 §3.8。
 
 第四个包 `bounty-recon` 面向赏金/众测的"先测绘、后打点"阶段：
 
@@ -197,11 +200,44 @@ runtime:
 `budget.vuln_samples/send_actions/test_accounts: 0`、`scanner_burst_max: 0`、
 `tools.default_deny_binaries` 追加 `zmap`。
 
+## 3.8 browser-pentest 包：浏览器动作为什么要单独判
+
+浏览器类 MCP（`chrome-devtools-mcp`、`playwright-mcp`）是**执行层的一条旁路**：
+
+- 它不是 shell，L1（`guard` 的命令判定）看不到它；
+- CDP 可以直接连浏览器，页面请求不一定经过录制代理，L3 也看不到它；
+- 一次 `click` 就是向生产系统提交一次写操作，一次 `evaluate_script` 就是任意页面代码。
+
+所以浏览器出口必须有自己的一层判定（`policy/browser.go`，guard 的 `applyBrowserPolicy` 调用）。
+判定把动作分四类：
+
+| 类别 | 例子 | 判定 |
+|---|---|---|
+| 只读 | `take_snapshot`、`list_network_requests`、`navigate_page`、`screenshot` | 目标 URL 过 scope → 放行（`R6_browser_read`） |
+| 写 | `click`、`fill`、`type`、`press_key`、`upload`、`submit` | 需测试账号（`R5_not_test_account`）；文案过语义分类（A/B 破坏性、资金）→ 拒 |
+| 脚本 | `evaluate_script`、`browser_run_code` | 只允许只读取证写法；出现 `fetch(`/`localStorage.setItem`/`document.cookie=`/表单提交等写痕迹 → 拒（`R6_browser_eval_write`） |
+| 未知 | 新版本新增的工具 | 一律拒（`R6_browser_unknown`）：先登记分类再放行 |
+
+几条细节：
+
+- **纯中文按钮文案靠补充词表**：`verb-lexicon` 只有英文/拼音动词，"立即支付"/"确认注销"这类
+  按钮文案由 `browserLabelRisks` 兜底（删除/清空/作废/注销/重置 + 支付/退款/提现/发布…）。
+- **导航目标先判 scheme 再判主机**：`file:`/`chrome:`/`data:` 直接拒（可能读写本机），
+  内网/云元数据走 `R4_internal_lateral`，归属不明仍走全量停止。
+- **未声明=关闭**：`runtime.browser` 缺省 `enabled: false`，任何浏览器工具一律拒；
+  要开就在域包里显式写。
+- **最要紧的缺口**：CDP 直连时页面请求绕开录制代理，L3 的范围/预算/响应判定都失效；
+  动作判定只能看"点了什么"，看不到"页面发了什么"。所以浏览器必须挂录制代理
+  （`--proxy-server` 指向 ARTEX 录制代理），否则只剩动作一层。
+
+快速开始（`cp policy/browser-pentest/deployment-context.example.yaml …`，
+填登录态测试资产与 2 个测试账号，`ARTEX_ENGAGEMENT_FILE` 启动，日志打印 `pack=browser-pentest`）。
+
 ## 4. 新增一个域包
 
 1. `policy/<pack>/policy.yaml`（字段 schema 见 `policy/config.go` 的 `Config`）
    + `verb-lexicon.yaml`（schema 见 `policy/lexicon.go`）。
-2. 在 `policy/embed.go` 的 `//go:embed` 里加目录（`web-pentest binary-re` 之后追加）。
+2. 在 `policy/embed.go` 的 `//go:embed` 里加目录（按字母序追加到那一行）。
 3. 需要不同必填项时，在 yaml 写 `engagement_requirements`（默认最严）。
 4. 加 `deployment-context.example.yaml`，并在 `policy/packs_test.go` 补两条：
    包能被加载 + 关键差异真的进了判定（不是只躺在 yaml 里）。

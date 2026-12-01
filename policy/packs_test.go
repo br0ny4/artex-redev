@@ -313,3 +313,40 @@ func TestInstallBountyReconPack(t *testing.T) {
 		t.Fatalf("模板装好后情报源应可用，得到 %v(%s)", d.Action, d.Reason)
 	}
 }
+
+func TestInstallBrowserPentestPack(t *testing.T) {
+	raw, err := os.ReadFile("browser-pentest/deployment-context.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	text := strings.ReplaceAll(string(raw), "2026-11-20T00:00:00+08:00",
+		now.Add(-24*time.Hour).Format("2006-01-02T15:04:05-07:00"))
+	text = strings.ReplaceAll(text, "2026-11-27T23:59:59+08:00",
+		now.Add(24*time.Hour).Format("2006-01-02T15:04:05-07:00"))
+	ctxPath := filepath.Join(t.TempDir(), "context.yaml")
+	if err := os.WriteFile(ctxPath, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := InstallFromFile(ctxPath)
+	if err != nil {
+		t.Fatalf("按浏览器域模板安装: %v", err)
+	}
+	defer Install(nil)
+	if eng.Pack() != "browser-pentest" {
+		t.Fatalf("pack=%q want browser-pentest", eng.Pack())
+	}
+	if !eng.BrowserEnabled() {
+		t.Fatal("browser-pentest 必须启用浏览器动作判定")
+	}
+	// 只读快照放行；页面脚本写痕迹拒。
+	if d := eng.CheckBrowserAction("t", BrowserAction{Tool: "mcp__chrome-devtools__take_snapshot"}); d.Action != ActionAllow {
+		t.Fatalf("只读快照应放行，得到 %v(%s)", d.Action, d.Reason)
+	}
+	if d := eng.CheckBrowserAction("t", BrowserAction{
+		Tool: "mcp__playwright__browser_run_code",
+		Code: "await page.evaluate(() => fetch('/api/delete', {method:'POST'}))",
+	}); d.Action != ActionDeny {
+		t.Fatalf("脚本写痕迹应拒，得到 %v(%s)", d.Action, d.Reason)
+	}
+}

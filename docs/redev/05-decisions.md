@@ -215,13 +215,29 @@
 
 ---
 
+## D13 · 浏览器动作单独成层，且"未声明即关闭"（2026-12-01）
+
+- **决定**：新增 `policy/browser.go` 与 guard 的 `applyBrowserPolicy`，把浏览器类 MCP
+  （chrome-devtools/playwright/puppeteer）的动作按"只读 / 写 / 脚本 / 未知"四类判定；
+  `runtime.browser` 未声明时 `enabled: false`，浏览器工具一律拒；新增 `browser-pentest` 域包
+  显式打开（允许只读脚本，写动作需测试账号）。
+- **理由**：浏览器是执行层的旁路——L1 看的是 shell，L3 看的是代理，而 CDP 可以直连浏览器。
+  不判的话"点一下生产按钮"和"跑一段页面代码"都没有任何约束；判了之后至少写入路径有账号与红线约束、
+  脚本路径有写痕迹扫描，未知工具默认拒绝（新工具必须先登记分类）。
+- **代价**：动作分类靠工具名关键词，MCP 改工具名会导致判 unknown 被拒（宁可误拒，等登记）；
+  中文按钮文案依赖补充词表，覆盖不全；动作判定看不到页面实际发出的请求，CDP 直连时
+  L3 的范围/预算/响应判定全部失效——所以文档要求浏览器必须挂录制代理，并承认这是缺口。
+- **复盘条件**：若上游 MCP 提供稳定的动作 schema（而不是靠工具名），应改为按 schema 判定；
+  WebSocket 帧捕获补上后，把页面请求重新纳入 L3 而不是只靠动作层。
+
+---
+
 # 下一步（自主执行顺序）
 
-1. **CDP 浏览器分析域**：`chrome-devtools-mcp` + `playwright-mcp` 组合覆盖登录态、前端 API 挖掘、
-   JS 去混淆；WebSocket 帧捕获没有现成工具，需要小 CDP shim（[02 §3](02-tooling-survey.md)）。
-   判定面随之要回答"浏览器动作是否越过作业边界"（点击/提交等同于写操作），不能只靠 MCP 默认值。
-2. **预算余量进仪表盘**：挂起数/拦截数/当前域包已上首页；预算余量（请求/样本/PII）与域包级指标仍缺。
-3. **合规矩阵端到端**：把 04 §8 的用例扩成端到端（起代理 → 发请求 → 断言 403/截断/挂起）。
-4. **L2 之外**：非 compose 部署的 netns 脚本化（`deploy/egress-lockdown/README.md` 已给模板）。
+1. **预算余量进仪表盘**：挂起数/拦截数/当前域包已上首页；预算余量（请求/样本/PII）仍缺。
+2. **合规矩阵端到端**：把 04 §8 的用例扩成端到端（起代理 → 发请求 → 断言 403/截断/挂起）。
+3. **L2 之外**：非 compose 部署的 netns 脚本化（`deploy/egress-lockdown/README.md` 已给模板）。
+4. **CDP WebSocket 帧捕获**：现在的 `chrome-devtools-mcp` 没有帧级接口，需要小 CDP shim
+   （`Network.webSocketFrameReceived`）才能把 WS 业务纳入 L3。
 5. **发布**：v0.3.0 已发布（5 平台 zip + SHA256SUMS + GHCR 多架构，实测 `docker pull` 可拉取）；
-   下一个版本带上 `bounty-recon`、候选工件与 CDP（若完成）。
+   下一个版本带上 `bounty-recon`、`browser-pentest` 与候选工件。
