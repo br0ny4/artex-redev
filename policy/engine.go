@@ -213,6 +213,31 @@ func (e *Engine) Pack() string {
 // HandshakeToken 返回规范要求的握手串。
 func (e *Engine) HandshakeToken() string { return e.cfg.Spec.Handshake }
 
+// Artifacts 返回域包声明的产物目录策略（清理开关、保留期）。
+// 与 ReportRequirements 同属"声明"侧：真正删文件由平台交付层做
+// （见 server/artifacts_purge.go），判定层不碰文件系统。
+func (e *Engine) Artifacts() Artifacts {
+	if e == nil {
+		return Artifacts{}
+	}
+	// 两个来源合并：policy.yaml 的 report.purge_after_report 是"这个域必须清理"，
+	// 部署上下文的 artifacts.* 说"清理哪、保留多久"。任一声明清理即需要清理，
+	// 目录与保留期只有部署上下文知道（每个任务不一样）。
+	var a Artifacts
+	if e.eng != nil {
+		a = e.eng.Artifacts
+	}
+	if e.cfg != nil {
+		if a.Dir == "" {
+			a.Dir = e.cfg.Report.ArtifactsDir
+		}
+		if e.cfg.Report.PurgeAfterReport {
+			a.PurgeAfterReport = true
+		}
+	}
+	return a
+}
+
 // ReportRequirements 返回当前域包的报告出厂要求（规范 8.2/8.3/8.4）。
 //
 // 判定层只负责"要求是什么"，不负责"报告长什么样"：报告是 HTML/Markdown/Word 都行，

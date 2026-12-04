@@ -675,6 +675,7 @@ func (s *Server) Handler() http.Handler {
 	// 规范执行层：状态 / 判定审计 / 审计链校验（默认走 JWT 鉴权）。
 	mux.HandleFunc("GET /api/policy/status", s.pgPolicyStatus)
 	mux.HandleFunc("GET /api/policy/budget", s.pgPolicyBudget)
+	mux.HandleFunc("POST /api/policy/artifacts/purge", s.purgeArtifacts)
 	mux.HandleFunc("GET /api/policy/decisions", s.pgPolicyDecisions)
 	mux.HandleFunc("GET /api/policy/chain", s.pgPolicyChain)
 	mux.HandleFunc("GET /api/policy/holds", s.pgPolicyHolds)
@@ -3922,6 +3923,11 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
 		AssetCounts: counts, Findings: findings,
 	})
+	// 规范 8.4：报告交付后要清理产物。GET 不产生副作用（不能因为打开报告就删文件），
+	// 所以这里只把"还欠一次清理"写进报告，执行走 POST /api/policy/artifacts/purge。
+	if notice := purgePendingNotice(); notice != "" {
+		md += "\n" + notice
+	}
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)
 	_, _ = w.Write([]byte(md))

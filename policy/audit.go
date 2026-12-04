@@ -38,6 +38,12 @@ func SetAuditor(fn func(Event)) {
 	auditor.Store(&f)
 }
 
+// Emit 让平台侧把非判定类事件（例如报告后清理产物、交付物出厂检查）
+// 也写进同一条审计链。判定热路径用内部 audit，这里给 server 用。
+func Emit(ev Event) {
+	audit(ev)
+}
+
 // audit 投递事件；未安装出口时是空操作（这也是单测能跑的前提）。
 func audit(ev Event) {
 	p := auditor.Load()
