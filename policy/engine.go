@@ -213,6 +213,18 @@ func (e *Engine) Pack() string {
 // HandshakeToken 返回规范要求的握手串。
 func (e *Engine) HandshakeToken() string { return e.cfg.Spec.Handshake }
 
+// ReportRequirements 返回当前域包的报告出厂要求（规范 8.2/8.3/8.4）。
+//
+// 判定层只负责"要求是什么"，不负责"报告长什么样"：报告是 HTML/Markdown/Word 都行，
+// 校验它属于交付层（server），所以这里只暴露配置，不引入任何 IO。
+// engine 未启用时返回零值——上层据此判断"没有报告校验"，而不是"没有要求"。
+func (e *Engine) ReportRequirements() ReportConfig {
+	if e == nil || e.cfg == nil {
+		return ReportConfig{}
+	}
+	return e.cfg.Report
+}
+
 // Budget 暴露计数器，供调用方做"响应体预算"之类的补充记账。
 func (e *Engine) Budget() *Budget { return e.budget }
 

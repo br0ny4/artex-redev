@@ -96,6 +96,12 @@
 - **文档**：新增 `docs/redev/11-compliance-matrix.md`——规范条款 → 控制 → 验收用例的对账表
   与缺口清单，由 `internal/docscheck` 校验用例锚点真实存在。
 
+- **报告出厂检查（规范 8.2/8.3）**：报告与导出在准入门之后再过一道出厂检查——
+  `required_fields` 逐项核对（有列字段查列：title/vuln_class/severity/evidence/summary；
+  无列字段查报告正文关键词：复现/清理/数据最小化/产物/评级），同一资产+同一漏洞类的重复条目
+  单独报出；未通过 409 并逐条给原因，`force=1&reason=…` 可出草稿（记日志）。
+  未在域包声明的字段一律报"平台不校验"，不静默跳过。
+
 ### 测试
 
 - **在线侦察域**：包配置断言（spec.id、无测试账号、`vuln_samples/send_actions=0`、情报源白名单、带外为空、

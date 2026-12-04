@@ -2185,6 +2185,10 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 	if !s.enforceFindingGate(w, r, fs) {
 		return
 	}
+	// 出厂检查：08 规范的 required_fields 与一洞一报（见 enforceReportChecks）。
+	if !s.enforceReportChecks(w, r, fs) {
+		return
+	}
 
 	stage, err := os.MkdirTemp("", "artex-finding-export-")
 	if err != nil {
@@ -3900,6 +3904,10 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.enforceFindingGate(w, r, deliverable) {
+		return
+	}
+	// 再过一遍交付物检查：规范 8.2 字段必须齐、8.3 不允许一洞多报。
+	if !s.enforceReportChecks(w, r, deliverable) {
 		return
 	}
 	findings, _ := t.Store.ListByKind(db.KindFinding, 1000) // 纯漏洞（事实是独立的 KindFact，不进报告）
