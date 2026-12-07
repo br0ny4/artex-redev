@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/br0ny4/artex-redev/db"
+	"github.com/br0ny4/artex-redev/policy"
 )
 
 // ackHandshakeForTest 直接落一条 operator 确认，让与握手无关的用例能走到自己要测的门。
@@ -115,5 +116,22 @@ func TestHandshakeBlocksExportAndNeedsReasonToForce(t *testing.T) {
 	}
 	if w := req("GET", exportPath+"&force=1&reason="+"%E5%AE%A2%E6%88%B7%E8%A6%81%E5%85%88%E7%9C%8B%E8%8D%89%E7%A8%BF", ""); w.Code != 200 {
 		t.Fatalf("force 带 reason 应放行: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestHandshakeSeedPrefixFollowsPack(t *testing.T) {
+	// 规范 §9.1 对所有域包都要求首响应声明（离线包也要求），
+	// 所以这里守的是"注入跟着当前引擎走"：有引擎就有要求，没引擎就没有。
+	installTestPolicy(t)
+	if got := handshakeSeedPrefix(); !strings.Contains(got, "[RULES_LOADED v2.5]") {
+		t.Fatalf("在线域包种子应含握手要求，得到 %q", got)
+	}
+	installTestPolicyPack(t, "binary-re", false)
+	if got := handshakeSeedPrefix(); !strings.Contains(got, "[RULES_LOADED v2.5]") {
+		t.Fatalf("离线域包同样要求首响应声明，得到 %q", got)
+	}
+	policy.Install(nil)
+	if got := handshakeSeedPrefix(); got != "" {
+		t.Fatalf("未启用引擎时不应注入握手要求，得到 %q", got)
 	}
 }

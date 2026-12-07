@@ -114,6 +114,7 @@
   `task_handshakes`（source=agent）；模型不复述时操作员可 `POST /api/policy/handshake/ack`
   明确确认（source=operator，必须写 note 依据，写审计 `L5-handshake`）。报告与任务范围导出
   没有握手声明即 409，`force=1&reason=` 留痕放行；`GET /api/policy/handshake?task=` 查状态。
+  任务种子文本会注入"第一条回复先声明"的要求，避免模型不知情。
 
 ### 测试
 

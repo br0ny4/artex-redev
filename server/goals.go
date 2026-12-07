@@ -29,7 +29,8 @@ func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
 	if !s.engine.beginTaskOperation(t.ID) {
 		return
 	}
-	s.seed(t, seedText)
+	// 规范 9.1：把"第一条回复先声明"写进种子，模型才知道这是硬要求。
+	s.seed(t, handshakeSeedPrefix()+seedText)
 	if seedFirstIntent {
 		s.seedFirstIntent(t)
 	}

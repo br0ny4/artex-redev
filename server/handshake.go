@@ -44,6 +44,19 @@ func handshakeStateNow() handshakeState {
 	return st
 }
 
+// handshakeSeedPrefix 把"第一条回复先声明"写进任务种子文本。
+//
+// 规范 9.1 不能只靠操作员事后确认：得让模型知道这句话是硬要求。种子文本是任务里
+// 模型一定看到的内容，所以放在这里；离线域包不要求握手时返回空串。
+func handshakeSeedPrefix() string {
+	st := handshakeStateNow()
+	if !st.Required || !st.Supported {
+		return ""
+	}
+	return "规范声明（硬要求）：你的第一条对外回复必须以 " + st.Token +
+		" 开头，说明已加载规范；平台据此记录规范已加载，未声明则交付物会被拦下。\n\n"
+}
+
 // noteHandshakeText 在模型输出里找握手串；命中即异步落库（每个任务只写一次）。
 // 判定热路径不等待数据库：写失败只记日志，下一次命中还会重试。
 func (s *Server) noteHandshakeText(taskID string, text string) {
