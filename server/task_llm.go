@@ -221,7 +221,25 @@ func (r *taskLLMRuntime) streamHooks() taskLLMStreamHooks {
 
 func (r *taskLLMRuntime) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	ctx = llmrec.WithTaskID(ctx, r.taskID)
-	return streamTaskLLM(ctx, r.taskID, req, r.streamHooks())
+	inner := streamTaskLLM(ctx, r.taskID, req, r.streamHooks())
+	// 规范 9.1：首响应须以握手串开头。平台侧唯一的可靠观测点就是模型出站文本，
+	// 所以在这里顺路累计、命中即落一条握手声明（异步写库，不阻塞流）。
+	return func(yield func(llm.StreamEvent, error) bool) {
+		var text strings.Builder
+		seen := false
+		for ev, err := range inner {
+			if err == nil && !seen && ev.Type == llm.SETextDelta && ev.Text != "" {
+				text.WriteString(ev.Text)
+				if r.s != nil {
+					r.s.noteHandshakeText(r.taskID, text.String())
+					seen = handshakeTokenIn(text.String())
+				}
+			}
+			if !yield(ev, err) {
+				return
+			}
+		}
+	}
 }
 
 // Complete is the non-streaming counterpart of Stream. A non-streaming call is
@@ -231,7 +249,17 @@ func (r *taskLLMRuntime) Stream(ctx context.Context, req llm.CompletionRequest) 
 // streaming path needs is unnecessary here).
 func (r *taskLLMRuntime) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	ctx = llmrec.WithTaskID(ctx, r.taskID)
-	return completeTaskLLM(ctx, r.taskID, req, r.streamHooks())
+	msg, sr, usage, err := completeTaskLLM(ctx, r.taskID, req, r.streamHooks())
+	if err == nil && r.s != nil {
+		var text strings.Builder
+		for _, b := range msg.Content {
+			if b.Type == llm.BlockText {
+				text.WriteString(b.Text)
+			}
+		}
+		r.s.noteHandshakeText(r.taskID, text.String())
+	}
+	return msg, sr, usage, err
 }
 
 func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest, hooks taskLLMStreamHooks) (llm.Message, string, llm.Usage, error) {

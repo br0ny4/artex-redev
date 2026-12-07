@@ -158,6 +158,7 @@ func TestReportMentionsPurgePending(t *testing.T) {
 	fillReportFields(t, s, f.FindingID)
 
 	taskID := findingTaskID(t, s, f.FindingID)
+	ackHandshakeForTest(t, s, taskID)
 	w := req("GET", "/api/report?task="+taskID, "")
 	if w.Code != 200 {
 		t.Fatalf("报告应 200: %d %s", w.Code, w.Body)

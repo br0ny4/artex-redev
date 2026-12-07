@@ -1536,3 +1536,14 @@ CREATE TABLE IF NOT EXISTS vuln_candidate_hops (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_vuln_candidate_hops_candidate ON vuln_candidate_hops(candidate_id, ordinal, id);
+
+-- 规范 9.1：首响应须以 spec.handshake（如 [RULES_LOADED v2.5]）开头。
+-- 平台无法强制模型"说这句话"，但可以强制"没说这句话就没有交付物"：
+-- 记录握手出处（agent 在模型输出里说了 / operator 明确确认），报告与导出据此放行。
+CREATE TABLE IF NOT EXISTS task_handshakes (
+    task_id       BIGINT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    engagement_id TEXT NOT NULL DEFAULT '',
+    token         TEXT NOT NULL DEFAULT '',
+    source        TEXT NOT NULL DEFAULT 'agent', -- agent | operator
+    observed_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);

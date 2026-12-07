@@ -48,6 +48,7 @@ func TestReportFieldCheckBlocksMissingFields(t *testing.T) {
 	t.Setenv("ARTEX_FINDING_GATE", "off")
 
 	taskID := findingTaskID(t, s, f.FindingID)
+	ackHandshakeForTest(t, s, taskID)
 	path := "/api/report?task=" + taskID
 
 	w := req("GET", path, "")
@@ -94,6 +95,7 @@ func TestReportFieldCheckForceRequiresReason(t *testing.T) {
 	t.Setenv("ARTEX_FINDING_GATE", "off")
 
 	taskID := findingTaskID(t, s, f.FindingID)
+	ackHandshakeForTest(t, s, taskID)
 	if w := req("GET", "/api/report?task="+taskID+"&force=1", ""); w.Code != 400 {
 		t.Fatalf("force 无 reason 应 400: %d %s", w.Code, w.Body)
 	}
@@ -111,6 +113,7 @@ func TestReportDuplicateFindingsFlagged(t *testing.T) {
 	fillReportFields(t, s, f.FindingID)
 
 	taskID := findingTaskID(t, s, f.FindingID)
+	ackHandshakeForTest(t, s, taskID)
 	// 同任务再登记一条"同资产 + 同漏洞类"的 finding。
 	var tid int64
 	if err := s.m.pg.QueryRow(`SELECT id FROM tasks WHERE id::text=$1`, taskID).Scan(&tid); err != nil {

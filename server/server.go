@@ -127,6 +127,9 @@ type Server struct {
 	// 这批，不动操作员自己暂停的任务。key = 引擎挂起 id。
 	policyHoldMu     sync.Mutex
 	policyHoldPaused map[int64][]string
+
+	// handshakeSeen 防止"模型输出里出现握手串"被反复落库：每个任务只写一条。
+	handshakeSeen sync.Map
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -676,6 +679,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/policy/status", s.pgPolicyStatus)
 	mux.HandleFunc("GET /api/policy/budget", s.pgPolicyBudget)
 	mux.HandleFunc("POST /api/policy/artifacts/purge", s.purgeArtifacts)
+	mux.HandleFunc("GET /api/policy/handshake", s.getPolicyHandshake)
+	mux.HandleFunc("POST /api/policy/handshake/ack", s.ackPolicyHandshake)
 	mux.HandleFunc("GET /api/policy/decisions", s.pgPolicyDecisions)
 	mux.HandleFunc("GET /api/policy/chain", s.pgPolicyChain)
 	mux.HandleFunc("GET /api/policy/holds", s.pgPolicyHolds)
@@ -2184,6 +2189,10 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 	}
 	// 0day 准入：未过门的 finding 不许出现在交付物里（逐条给原因，见 enforceFindingGate）。
 	if !s.enforceFindingGate(w, r, fs) {
+		return
+	}
+	// 规范 9.1：握手声明。任务范围导出才检查（selected 导出可能跨任务，交给报告路径守）。
+	if scope != "selected" && !s.enforceHandshake(w, r, taskIDInt(filter.TaskID)) {
 		return
 	}
 	// 出厂检查：08 规范的 required_fields 与一洞一报（见 enforceReportChecks）。
@@ -3905,6 +3914,10 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.enforceFindingGate(w, r, deliverable) {
+		return
+	}
+	// 规范 9.1：交付物之前必须有一条握手声明（模型首响应声明 / 操作员确认）。
+	if !s.enforceHandshake(w, r, taskIDInt(t.ID)) {
 		return
 	}
 	// 再过一遍交付物检查：规范 8.2 字段必须齐、8.3 不允许一洞多报。

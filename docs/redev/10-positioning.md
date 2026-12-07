@@ -55,6 +55,7 @@ ARTEX 被大规模滥用（FBI FLASH 通报、1400+ 无鉴权控制台）恰好�
 | 在线域：策略启用后录制**不可关闭**、无代理拒绝启动 | `server/manager.go:488` | `server TestManagerRefusesDisablingCaptureUnderPolicy` |
 | 离线域：域包声明 `runtime.requires_traffic_capture: false` 后**可免代理启动**、录制可关 | `policy/engine.go` | `server TestManagerStartsWithOfflinePackWithoutProxy` |
 | 离线/本地域：只守宿主机边界（打坏本机、把不可信代码放上宿主机始终拒；`python -c`、样本内敏感字样、回环目标不再高频误拦） | `policy/hostguard.go` | `policy TestHostBoundaryOfflineRelaxations` |
+| 首响应握手不是提示词：模型输出里出现 `[RULES_LOADED v2.5]` 才落声明，否则报告/导出 409；操作员确认也留痕 | `server/handshake.go` | `server TestHandshakeBlocksDeliverableUntilAcknowledged`、`server TestHandshakeCollectedFromAgentOutput` |
 | 报告也是交付物：「生成报告」与「导出」共用同一道 0day 准入门 + 出厂检查（字段齐/一洞一报）+ 报告后清理产物 | `server/report_checks.go`、`server/artifacts_purge.go` | `server TestReportBlockedUntilGatePassed`、`server TestReportFieldCheckBlocksMissingFields`、`server TestReportDuplicateFindingsFlagged` |
 | 预算余量可观测：按任务/目标的计数器快照（内存值，重启清零），值班不再靠猜 | `policy/budget.go` | `policy TestBudgetReportAggregatesHosts`、`server TestPolicyBudgetEndpoint` |
 | 浏览器动作单独成层：只读放行、写需测试账号、脚本只读取证、未知拒（浏览器绕过 L1、CDP 绕过 L3） | `policy/browser.go` | `policy TestBrowserReadTargetScope`、`guard TestBrowserPolicyThroughGuard` |

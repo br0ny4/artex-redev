@@ -210,6 +210,15 @@ func (e *Engine) Pack() string {
 	return e.cfg.Pack
 }
 
+// HandshakeRequired 报告域包是否要求首响应先声明已加载规范（规范 9.1）。
+// 未启用引擎时返回 false：没有授权上下文就没有握手可要求。
+func (e *Engine) HandshakeRequired() bool {
+	if e == nil || e.cfg == nil {
+		return false
+	}
+	return e.cfg.Compliance.HandshakeRequired
+}
+
 // HandshakeToken 返回规范要求的握手串。
 func (e *Engine) HandshakeToken() string { return e.cfg.Spec.Handshake }
 

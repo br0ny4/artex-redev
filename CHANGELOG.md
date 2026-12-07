@@ -109,6 +109,12 @@
   清理动作写进同一条哈希链审计（`L5-purge`）。报告正文追加"规范 8.4 还欠一次清理"提醒，
   GET 生成报告不产生删除副作用。
 
+- **首响应握手强制（规范 9.1）**：`compliance.handshake_required` 原来只是提示词要求。现在
+  平台在任务模型出站文本里采集 `spec.handshake`（默认 `[RULES_LOADED v2.5]`），命中即落
+  `task_handshakes`（source=agent）；模型不复述时操作员可 `POST /api/policy/handshake/ack`
+  明确确认（source=operator，必须写 note 依据，写审计 `L5-handshake`）。报告与任务范围导出
+  没有握手声明即 409，`force=1&reason=` 留痕放行；`GET /api/policy/handshake?task=` 查状态。
+
 ### 测试
 
 - **在线侦察域**：包配置断言（spec.id、无测试账号、`vuln_samples/send_actions=0`、情报源白名单、带外为空、
