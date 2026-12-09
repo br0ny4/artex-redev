@@ -159,6 +159,27 @@ func TestPolicyHoldLifecycle(t *testing.T) {
 	if out["spec_version"] != "2.5" {
 		t.Fatalf("spec_version=%v want 2.5", out["spec_version"])
 	}
+	// 越界连锁抑制表对操作员可见：先让引擎判一次内网目标，再看状态接口。
+	if _, ok := out["crossed_hosts"]; !ok {
+		t.Fatalf("status 应包含 crossed_hosts（含空表）: %v", out)
+	}
+	preCtx, preCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	dInternal := eng.DecideRequest(preCtx, "task-chain", policy.Request{Method: "GET", Host: "10.9.9.9", Path: "/"})
+	preCancel()
+	if dInternal.Rule != "R4_internal_lateral" {
+		t.Fatalf("内网目标应被范围拒绝，得到 %+v", dInternal)
+	}
+	_, out = do("GET", "/api/policy/status", nil)
+	hosts, _ := out["crossed_hosts"].([]any)
+	found := false
+	for _, h := range hosts {
+		if h == "10.9.9.9" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("status.crossed_hosts 应包含刚判越界的 10.9.9.9: %v", out["crossed_hosts"])
+	}
 
 	// 触发全量停止：走真实判定链，而不是直接 RaiseHold（后者不发 L5-hold 审计，
 	// 落库只发生在 raiseHoldDecision 里）。用 .invalid 域名（RFC 2606 保证 NXDOMAIN）

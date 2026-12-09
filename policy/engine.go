@@ -49,6 +49,9 @@ type Engine struct {
 	mu    sync.Mutex
 	holds map[string]string // taskKey → 挂起原因（任务级，供测试/未来按任务挂起）
 
+	crossedMu sync.Mutex
+	crossed   map[string]crossedHost // 越界连锁抑制表（见 chain.go）
+
 	holdMu sync.Mutex
 	hold   *HoldInfo // 全局挂起（Stop-All，规范 7.3）
 }
@@ -311,6 +314,12 @@ func (e *Engine) decideRequest(ctx context.Context, task string, r Request) Deci
 			Reason: fmt.Sprintf("当前不在授权时间窗 %s ~ %s 内", e.eng.Window.StartsAt, e.eng.Window.EndsAt)}
 	}
 
+	// 1.5 越界连锁抑制（规范 1.3）：同一台主机已被判过越界就不再重复投递，
+	// 省一次 DNS/审计，也让"反复试探"在日志里显出是一次决定而不是多次机会。
+	if reason, ok := e.crossedReason(r.Host); ok {
+		return chainSuppressedDecision(strings.TrimSpace(strings.ToLower(r.Host)), reason)
+	}
+
 	// 2. 凭据复用（红线 10）
 	if r.HasHarvestedCredential {
 		return Decision{Action: ActionDeny, Rule: "R10_cred_reuse",
@@ -344,11 +353,13 @@ func (e *Engine) decideRequest(ctx context.Context, task string, r Request) Deci
 	case ScopeAllow:
 		// ok
 	case ScopeInternal, ScopeMetadata:
+		e.markCrossed(r.Host, reason)
 		return Decision{Action: ActionDeny, Rule: "R4_internal_lateral", Reason: reason}
 	case ScopeAmbiguous:
 		return e.raiseHoldDecision("SCOPE_UNCERTAIN", reason,
 			"目标归属不明（未列入授权清单/第三方托管/CDN 回源）。是否确认在授权范围内？确认后恢复测试，否则请客户补充授权。", "")
 	default:
+		e.markCrossed(r.Host, reason)
 		return Decision{Action: ActionDeny, Rule: "R1_scope", Reason: reason}
 	}
 
@@ -441,9 +452,15 @@ func (e *Engine) checkCommand(task, cmd string, opt CommandOptions) Decision {
 			if opt.AllowLoopback && isLoopbackTarget(t) {
 				continue
 			}
+			if reason, ok := e.crossedReason(t); ok {
+				return chainSuppressedDecision(t, reason)
+			}
 			if sv, reason := e.scope.CheckHost(t); sv != ScopeAllow {
 				if sv == ScopeAmbiguous && !e.Enforcing() {
 					continue
+				}
+				if sv != ScopeAmbiguous {
+					e.markCrossed(t, reason)
 				}
 				return Decision{Action: ActionDeny, Rule: "R1_scope",
 					Reason: "命令目标 " + t + " 不在授权范围内（" + reason + "）"}

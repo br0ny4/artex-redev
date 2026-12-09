@@ -22,7 +22,7 @@
 | 规范条款 | 控制点 | 自动化验收 | 状态 | 备注 |
 |---|---|---|---|---|
 | 1.1/1.2 授权范围 | Scope Resolver（域名/IP/CIDR/App/API） | `policy TestDecideRequestScope`、`policy TestScopeResolvedThirdParty`、`traffic TestL3ProxyBlocksOutOfScopeBeforeSending` | ✅ | 第三方托管判 ambiguous 而不是放行；L3 用例证明"判定没过门就真的没发包" |
-| 1.3 越界信息只记录 | 内网段/云元数据 deny | `policy TestScopeCheckHost`、`policy TestEgressAllowlist` | 🟡 | 目标本身被拒；"已经闻到内网后禁止对该主机再发第二个包"没有状态机 |
+| 1.3 越界信息只记录 | 内网段/云元数据 deny + 越界连锁抑制（同一主机不再重复投递） | `policy TestScopeCheckHost`、`policy TestEgressAllowlist`、`policy TestCrossedHostSuppressionBlocksRepeat`、`policy TestCrossedHostSuppressionCoversCommandTargets` | ✅ | 首次越界即记入抑制表（30 分钟 TTL），后续请求/命令目标直接拒并指出前因；ambiguous 不进表（否则客户补充授权后解不开） |
 | 2.1–2.11 红线 | 11 条谓词（删除/覆盖/外传/横向/资金…） | `policy TestDecideRequestRedlines`、`traffic TestDecideRequestPolicyBlocksDestructive` | ✅ | 表驱动逐条覆盖；破坏宿主机/执行不可信文件另由 hostguard 始终拒 |
 | 3.1–3.4 工具策略 | 扫描器需审批、脚本需计数器、禁止自调参 | `policy TestCheckCommandScanerApproval`、`policy TestAnalyzeCommand`、`guard TestPolicyBlocksScanner` | 🟡 | 未审批的扫描器会被拒；"脚本必须带计数器"仍是声明式 |
 | 4.1–4.2 语义分类 | 词表 A–F + 参数开关 + 规避判定 | `policy TestClassifyTable`、`policy TestQueryParsingInClassify`、`guard TestBrowserPolicyThroughGuard` | ✅ | 判不清 → unknown → 全量停止；中文按钮文案由 `browserLabelRisks` 补盲区 |
@@ -41,10 +41,8 @@
 
 以下每一条都是"规范写了、平台还没强制"。修复时先加用例、再接代码，最后把这一条从这里删掉。
 
-1. **越界连锁抑制（1.3）**：内网目标被拒，但"闻到内网后对该主机再发"没有状态机，
-   靠模型自觉不再试探。
-2. **分类型细则（6.x）**：当前只到语义分类 + 命令白名单，没有逐类型的"允许/禁止动作"断言。
-3. **L3 响应替换端到端（5.4）**：`traffic/policy.go:75` 的替换实现已有，缺真实代理级用例
+1. **分类型细则（6.x）**：当前只到语义分类 + 命令白名单，没有逐类型的"允许/禁止动作"断言。
+2. **L3 响应替换端到端（5.4）**：`traffic/policy.go:75` 的替换实现已有，缺真实代理级用例
    （目前只有判定层 `policy TestInspectResponse`）。
 
 ## 4. 这张表怎么被校验

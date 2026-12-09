@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -79,6 +80,16 @@ func installPolicyAuditor(ctx context.Context, pg *db.DB) {
 }
 
 // GET /api/policy/status — 当前规范执行层状态（是否启用、模式、授权上下文摘要）。
+// crossedHostSnapshot 给状态接口一个稳定的小切片（引擎内部是无序 map）。
+func crossedHostSnapshot(eng *policy.Engine, limit int) []string {
+	hosts := eng.CrossedHosts()
+	sort.Strings(hosts)
+	if len(hosts) > limit {
+		hosts = hosts[:limit]
+	}
+	return hosts
+}
+
 func (s *Server) pgPolicyStatus(w http.ResponseWriter, r *http.Request) {
 	eng := policy.Default()
 	if eng == nil {
@@ -97,6 +108,9 @@ func (s *Server) pgPolicyStatus(w http.ResponseWriter, r *http.Request) {
 		"pack":         eng.Pack(),
 		// 离线域包=False：不强制录制代理（详见 docs/redev/07-domain-packs.md）。
 		"traffic_capture_required": eng.RequiresTrafficCapture(),
+		// 越界连锁抑制表：让操作员看到"平台记住了哪些主机已经闻过"，
+		// 而不是只在日志里发现模型反复试同一台。只暴露最近 20 台。
+		"crossed_hosts": crossedHostSnapshot(eng, 20),
 	}
 	if e := eng.Engagement(); e != nil {
 		resp["engagement"] = map[string]any{
