@@ -326,6 +326,22 @@
 
 ---
 
+## D20 · 响应侧"命中即停"要有真实代理级用例，且原文不落索引（2026-12-15）
+
+- **决定**：把 `traffic/policy.go` 的响应替换从"有实现"升级为"有真实代理级验收"——
+  `TestL3ProxyReplacesSensitiveResponseBeforeRecording` 用 httptest 起真实上游返回 AWS key，
+  经 recorder 代理后断言：客户端收到 200 + 平台截断说明（不含原文），`X-ArtEx-Policy` 标明规则，
+  流量索引里也查不到原文；对照组 `TestL3ProxyPassesCleanResponseThrough` 断言干净响应原样通过。
+  测试专用放宽：去掉 `internal_cidrs_deny`/`metadata_deny` 并把 `127.0.0.1` 写进 scope（仅测试）。
+- **理由**：判定层用例证明不了"代理真的在 record 之前替换了"；顺序错了（先落库再替换）
+  就会出现"agent 看不到，但数据库里一份原文都在"——5.4 的"不保存不传播"就落空了。
+  顺序现在由用例钉死：`applyResponsePolicy` 在 `s.t.record(f)` 之前。
+- **代价**：只覆盖非流式（`f.Stream` 跳过）与 `text/*`/JSON 响应；流式/二进制上下文仍靠体积截断。
+- **复盘条件**：若出现"响应替换了但 agent 还能看到原文"（如流式、gzip 编码绕过），
+  把该场景补成同结构用例并修 `applyResponsePolicy` 的跳过条件。
+
+---
+
 # 下一步（自主执行顺序）
 
 1. **合规矩阵端到端**：把 04 §8 的用例扩成端到端（起代理 → 发请求 → 断言 403/截断/挂起）。

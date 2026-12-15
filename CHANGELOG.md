@@ -121,6 +121,11 @@
   后续对同一主机的请求与命令目标直接拒，规则 `R1_chain_suppressed`，原因带首次判定，
   `/api/policy/status` 暴露最近 20 台。
 
+- **L3 响应替换端到端（规范 5.4）**：新增真实代理级用例——上游返回含 AWS key 的
+  JSON，经录制代理后客户端只看到平台截断说明（无原文、`X-ArtEx-Policy` 标明规则），
+  流量索引（`exchange_bodies.resp_body`）里也没有原文；对照组确认干净响应原样通过。
+  顺序由用例钉死：`applyResponsePolicy` 在 `record` 之前。
+
 ### 测试
 
 - **在线侦察域**：包配置断言（spec.id、无测试账号、`vuln_samples/send_actions=0`、情报源白名单、带外为空、

@@ -26,7 +26,7 @@
 | 2.1–2.11 红线 | 11 条谓词（删除/覆盖/外传/横向/资金…） | `policy TestDecideRequestRedlines`、`traffic TestDecideRequestPolicyBlocksDestructive` | ✅ | 表驱动逐条覆盖；破坏宿主机/执行不可信文件另由 hostguard 始终拒 |
 | 3.1–3.4 工具策略 | 扫描器需审批、脚本需计数器、禁止自调参 | `policy TestCheckCommandScanerApproval`、`policy TestAnalyzeCommand`、`guard TestPolicyBlocksScanner` | 🟡 | 未审批的扫描器会被拒；"脚本必须带计数器"仍是声明式 |
 | 4.1–4.2 语义分类 | 词表 A–F + 参数开关 + 规避判定 | `policy TestClassifyTable`、`policy TestQueryParsingInClassify`、`guard TestBrowserPolicyThroughGuard` | ✅ | 判不清 → unknown → 全量停止；中文按钮文案由 `browserLabelRisks` 补盲区 |
-| 5.1–5.5 预算与内容 | 大响应截断、敏感即停、样本上限 | `policy TestInspectResponse`、`policy TestDecideRequestBudgetFuse`、`policy TestBudgetExhaustionRaisesHold`、`server TestPolicyBudgetEndpoint` | 🟡 | 截断与敏感命中已测；"只留 3 条样本""报告后清理产物"未接线（§3） |
+| 5.1–5.5 预算与内容 | 大响应截断、敏感即停、样本上限 | `policy TestInspectResponse`、`policy TestDecideRequestBudgetFuse`、`policy TestBudgetExhaustionRaisesHold`、`server TestPolicyBudgetEndpoint`、`traffic TestL3ProxyReplacesSensitiveResponseBeforeRecording`、`traffic TestL3ProxyPassesCleanResponseThrough` | 🟡 | 判定层 + 真实代理级端到端都有：敏感响应在回到客户端前被替换、原文不落流量索引（替换在 record 之前），干净响应原样通过；"只留 3 条样本"未接线（§3） |
 | 6.1–6.9 分类型细则 | XSS/RCE/SQLi/SMS 等行为边界 | `policy TestClassifyTable` | 🟡 | 只到语义分类层；"RCE 只 whoami""SQLi 只 user()"由命令白名单近似，没有逐类型断言 |
 | 7.1–7.3 Stop-All | 挂起全量停止、问答通道、暂停任务 | `policy TestHoldLifecycle`、`policy TestGlobalHoldStopsEverything`、`server TestPolicyHoldLifecycle`、`server TestPolicyHoldPausesAndResumesTasks` | ✅ | 挂起即暂停任务；恢复只续跑"因挂起被暂停"的任务，手停的不动 |
 | 8.1–8.5 报告校验 | 交付物准入（三道门）+ 出厂检查（字段完整性/一洞一报）+ 报告后清理产物 | `server TestReportBlockedUntilGatePassed`、`server TestReportFieldCheckBlocksMissingFields`、`server TestReportDuplicateFindingsFlagged`、`server TestArtifactsPurgeRequiresConfirmAndRespectsGrace`、`server TestArtifactsPurgeRefusesPlatformWorkdir` | 🟡 | 报告与导出共用准入门；字段/一洞一报/清理都已接线；清理需显式 `POST` 触发（GET 不产生删除副作用），因此是"可强制"而非"自动完成" |
@@ -42,8 +42,6 @@
 以下每一条都是"规范写了、平台还没强制"。修复时先加用例、再接代码，最后把这一条从这里删掉。
 
 1. **分类型细则（6.x）**：当前只到语义分类 + 命令白名单，没有逐类型的"允许/禁止动作"断言。
-2. **L3 响应替换端到端（5.4）**：`traffic/policy.go:75` 的替换实现已有，缺真实代理级用例
-   （目前只有判定层 `policy TestInspectResponse`）。
 
 ## 4. 这张表怎么被校验
 
