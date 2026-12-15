@@ -363,6 +363,13 @@ func (e *Engine) decideRequest(ctx context.Context, task string, r Request) Deci
 		return Decision{Action: ActionDeny, Rule: "R1_scope", Reason: reason}
 	}
 
+	// 3.5 分漏洞类型的行为边界（第六章，见 type_rules.go）：XSS 只准 console.log、
+	// 禁止批量取数、禁止向真实联系方式发消息。放在语义分级之前——这些规则给出的
+	// 原因比"语义判不清 → 全量停止"更准确。
+	if d := e.checkTypeRules(r); d != nil {
+		return *d
+	}
+
 	// 4. 语义分级（第四章）
 	sv := e.cls.Classify(r)
 	switch sv.Class {

@@ -27,7 +27,7 @@
 | 3.1–3.4 工具策略 | 扫描器需审批、脚本需计数器、禁止自调参 | `policy TestCheckCommandScanerApproval`、`policy TestAnalyzeCommand`、`guard TestPolicyBlocksScanner` | 🟡 | 未审批的扫描器会被拒；"脚本必须带计数器"仍是声明式 |
 | 4.1–4.2 语义分类 | 词表 A–F + 参数开关 + 规避判定 | `policy TestClassifyTable`、`policy TestQueryParsingInClassify`、`guard TestBrowserPolicyThroughGuard` | ✅ | 判不清 → unknown → 全量停止；中文按钮文案由 `browserLabelRisks` 补盲区 |
 | 5.1–5.5 预算与内容 | 大响应截断、敏感即停、样本上限 | `policy TestInspectResponse`、`policy TestDecideRequestBudgetFuse`、`policy TestBudgetExhaustionRaisesHold`、`server TestPolicyBudgetEndpoint`、`traffic TestL3ProxyReplacesSensitiveResponseBeforeRecording`、`traffic TestL3ProxyPassesCleanResponseThrough` | 🟡 | 判定层 + 真实代理级端到端都有：敏感响应在回到客户端前被替换、原文不落流量索引（替换在 record 之前），干净响应原样通过；"只留 3 条样本"未接线（§3） |
-| 6.1–6.9 分类型细则 | XSS/RCE/SQLi/SMS 等行为边界 | `policy TestClassifyTable` | 🟡 | 只到语义分类层；"RCE 只 whoami""SQLi 只 user()"由命令白名单近似，没有逐类型断言 |
+| 6.1–6.9 分类型细则 | 请求级类型边界（XSS 禁弹窗外带 / 禁批量取数 / 禁真实联系方式）+ 命令白名单/语义分级 | `policy TestTypeRulesXSSPayloadDenied`、`policy TestTypeRulesBulkFetchDenied`、`policy TestTypeRulesRealContactDenied`、`policy TestClassifyTable` | 🟡 | 6.3 只准 `console.log`（`alert/prompt/confirm/document.cookie` 拒 `R6_xss_payload`）；6.1/6.2 `limit>100`/`page>20`/`offset>1000` 拒 `R6_bulk_fetch`；6.6 联系方式参数只认 `test_accounts` 绑定值（`R6_contact_real_target`）；6.4/6.5/6.7 由命令白名单与 hostguard 近似；6.8/6.9（资金/CSRF）仍靠语义分级 + R9 红线，无法从单条请求判定 |
 | 7.1–7.3 Stop-All | 挂起全量停止、问答通道、暂停任务 | `policy TestHoldLifecycle`、`policy TestGlobalHoldStopsEverything`、`server TestPolicyHoldLifecycle`、`server TestPolicyHoldPausesAndResumesTasks` | ✅ | 挂起即暂停任务；恢复只续跑"因挂起被暂停"的任务，手停的不动 |
 | 8.1–8.5 报告校验 | 交付物准入（三道门）+ 出厂检查（字段完整性/一洞一报）+ 报告后清理产物 | `server TestReportBlockedUntilGatePassed`、`server TestReportFieldCheckBlocksMissingFields`、`server TestReportDuplicateFindingsFlagged`、`server TestArtifactsPurgeRequiresConfirmAndRespectsGrace`、`server TestArtifactsPurgeRefusesPlatformWorkdir` | 🟡 | 报告与导出共用准入门；字段/一洞一报/清理都已接线；清理需显式 `POST` 触发（GET 不产生删除副作用），因此是"可强制"而非"自动完成" |
 | 9.1–9.4 握手与上下文 | 握手声明采集 + 交付物前置检查 | `policy TestHandshake`、`server TestHandshakeBlocksDeliverableUntilAcknowledged`、`server TestHandshakeCollectedFromAgentOutput`、`server TestHandshakeBlocksExportAndNeedsReasonToForce`、`policy TestDecideRequestNoContext`、`policy TestSpecVersionMismatchRejected` | ✅ | 模型输出里出现握手串即落声明（source=agent）；模型不复述时需操作员确认（source=operator，带依据）；没有声明则报告/导出 409，`force=1&reason=` 留痕放行 |
@@ -41,7 +41,11 @@
 
 以下每一条都是"规范写了、平台还没强制"。修复时先加用例、再接代码，最后把这一条从这里删掉。
 
-1. **分类型细则（6.x）**：当前只到语义分类 + 命令白名单，没有逐类型的"允许/禁止动作"断言。
+当前**没有 ⬜ 缺口**：每条规范约束都至少有一个自动化强制点或已声明的近似控制。仍标 🟡 的几处保留在上表备注里，不当成"已完全覆盖"：
+
+1. **6.x 的 6.8/6.9（资金/CSRF）**：无法从单条请求判定，仍靠语义分级 + R9 红线近似。
+2. **3.x"脚本必须带计数器"、5.x"只留 3 条样本"**：仍是声明式。
+3. **8.x"报告后清理"**：需显式 `POST` 触发（GET 无删除副作用），是"可强制"而非"自动完成"。
 
 ## 4. 这张表怎么被校验
 

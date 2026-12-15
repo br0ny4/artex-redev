@@ -74,7 +74,7 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 
 ## 进展与计划
 
-> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-12-15（L3 响应替换端到端：原文不落索引）。
+> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-12-15（分类型细则：XSS 弹窗外带 / 批量取数 / 真实联系方式硬边界）。
 > 状态：✅ 已完成 · 🚧 进行中 · 📋 计划中
 
 ### 当前状态
@@ -98,14 +98,20 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 - **越界连锁抑制**：内网/范围外主机一旦判过越界就记进抑制表（30 分钟 TTL，最多 1024 台），
   后续请求与命令目标直接拒并指出首次原因（`R1_chain_suppressed`），不再反复 DNS/审计/烧 LLM；
   归属不明（ambiguous）不进表——走挂起，客户补充授权后能解开。`/api/policy/status` 暴露最近 20 台。
+- **分类型细则（规范第六章）**：三条能从请求本身判定的硬边界（`policy/type_rules.go`，在线域生效）——
+  XSS 验证只准 `console.log`（`alert/prompt/confirm/document.cookie` 直接拒 `R6_xss_payload`）；
+  禁翻页拉全量（`limit>100`、`page>20`、`offset>1000` 拒 `R6_bulk_fetch`，取样 1~3 条放行）；
+  禁向真实用户联系方式发消息（`phone/mobile/email` 等参数只认 `test_accounts` 绑定值，
+  其余拒 `R6_contact_real_target`）。6.4/6.5/6.7 由命令白名单与 hostguard 近似，
+  6.8/6.9（资金/CSRF）仍靠语义分级 + R9 红线，见合规矩阵 §3。
 - **报告后清理**：规范 8.4 落地为可强制动作——`POST /api/policy/artifacts/purge` 先 `dry_run` 列清单，
   再 `confirm:"PURGE"` 执行；只删授权目录里超过保留期的普通文件，拒绝平台工作目录，审计链留痕。
   报告正文末尾会提醒"还欠一次清理"（GET 不产生删除副作用）。
 - **报告出厂检查**：域包声明的 `required_fields` 与一洞一报在报告/导出两条交付路径上强制
   （有列字段查列，无列字段查报告正文关键词；`force=1&reason=` 可出草稿并记日志）。
 - **合规对账**：`docs/redev/11-compliance-matrix.md` 把规范条款逐条对照到验收用例，
-  由 docscheck 在 CI 里校验"文档说有用例"必须真的有；缺口诚实列出（报告字段完整性、一洞一报、
-  报告后清理、握手强制）。
+  由 docscheck 在 CI 里校验"文档说有用例"必须真的有；当前没有 ⬜ 缺口，
+  仍为 🟡 的三处（6.8/6.9 不可判定、3.x 计数器、5.x 样本、8.x 清理需显式 POST）写在矩阵 §3。
 - **前端**：`/system/policy` 规范执行操作台、仪表盘停止横幅与拦截统计/预算余量、漏洞详情「准入」页、
   任务详情「候选」页。
 
@@ -125,11 +131,12 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 
 ### 下一步（按优先级）
 
-1. **合规矩阵剩余缺口**：首响应握手强制
-   （缺口清单见 [`docs/redev/11-compliance-matrix.md`](docs/redev/11-compliance-matrix.md) §3）。
-2. **L2 netns 自动化**：把 `deploy/egress-lockdown` 从"建议"变成 compose 默认。
-3. **CDP WebSocket 帧捕获**：现在的 `chrome-devtools-mcp` 没有帧级接口，需要小 CDP shim
+1. **L2 netns 自动化**：把 `deploy/egress-lockdown` 从"建议"变成 compose 默认。
+2. **CDP WebSocket 帧捕获**：现在的 `chrome-devtools-mcp` 没有帧级接口，需要小 CDP shim
    （`Network.webSocketFrameReceived`）才能把 WS 业务也纳入 L3。
+3. **P4 蓝队域包**（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104）。
+4. 规范 6.8/6.9（资金/CSRF）与 3.x 计数器、5.x 样本仍是声明式近似，
+   见 [`docs/redev/11-compliance-matrix.md`](docs/redev/11-compliance-matrix.md) §3。
 
 已落地的实现与"为什么这么定"记录在 [`docs/redev/05-decisions.md`](docs/redev/05-decisions.md)；
 设计细节见 [`docs/redev/04-policy-engine.md`](docs/redev/04-policy-engine.md)。

@@ -340,13 +340,31 @@
 - **复盘条件**：若出现"响应替换了但 agent 还能看到原文"（如流式、gzip 编码绕过），
   把该场景补成同结构用例并修 `applyResponsePolicy` 的跳过条件。
 
+## D21 · 分类型细则只固化"能从请求本身判定"的三条，其余诚实标 🟡（2026-12-15）
+
+- **决定**：规范第六章 6.1–6.9 里，只把三条能在**单条请求**上判定、且误判代价可接受的边界
+  做成硬拒（`policy/type_rules.go`）：6.3 XSS 只准 `console.log`（拒弹窗与外带 cookie）、
+  6.1/6.2 批量取数阈值（`limit>100`/`page>20`/`offset>1000`）、6.6 联系方式只认
+  `test_accounts[].bound_contact`。其余条款在合规矩阵里继续标 🟡 并写明由什么近似。
+- **理由**：6.8（薅羊毛止于"可重复触发"、支付只用测试账号+占位商品）与 6.9（CSRF 用自己账号和
+  自己的源）依赖业务语义，机器从 URL/body 判不清——硬造谓词会误杀正常测试（比不拦更糟）。
+  6.4/6.5/6.7 已有命令白名单（RCE 只读身份命令）、敏感特征与内网 deny 覆盖，不必重复造。
+  规则放在语义分级**之前**：命中的原因（"XSS 只准 console.log"）比"语义判不清 → 全量停止"更准，
+  也避免一次弹窗 payload 把整个任务挂起。
+- **代价**：XSS 规则对任何 body/query 文本做子串匹配，若目标业务文案本身含 `alert(` 会被误拒；
+  批量阈值是经验值（大导出接口可能正常需要 >100 条）；6.6 只认参数名像联系方式的键，
+  写进任意 JSON 深层的号码可能漏。离线域包（`e.offline`）跳过本层。
+- **复盘条件**：出现"正常请求被 R6_* 误拒"就记录现场并调阈值/键名表；若需逐域开关，
+  把规则挪到域包 `semantics` 段而非全局。
+
 ---
 
 # 下一步（自主执行顺序）
 
-1. **合规矩阵端到端**：把 04 §8 的用例扩成端到端（起代理 → 发请求 → 断言 403/截断/挂起）。
-2. **L2 之外**：非 compose 部署的 netns 脚本化（`deploy/egress-lockdown/README.md` 已给模板）。
-3. **CDP WebSocket 帧捕获**：现在的 `chrome-devtools-mcp` 没有帧级接口，需要小 CDP shim
-   （`Network.webSocketFrameReceived`）才能把 WS 业务纳入 L3。
+1. **L2 netns 自动化**：把 `deploy/egress-lockdown` 从"建议"变成 compose 默认（非 compose 部署给 netns 脚本）。
+2. **CDP WebSocket 帧捕获**：现在的 `chrome-devtools-mcp` 没有帧级接口，需要小 CDP shim
+   （`Network.webSocketFrameReceived`）才能把 WS 业务也纳入 L3。
+3. **P4 蓝队域包**（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104）。
+4. 规范 6.8/6.9（资金/CSRF）与 3.x 计数器、5.x 样本仍是声明式近似（见 11 §3）。
 5. **发布**：v0.3.0 已发布（5 平台 zip + SHA256SUMS + GHCR 多架构，实测 `docker pull` 可拉取）；
    下一个版本带上 `bounty-recon`、`browser-pentest` 与候选工件。

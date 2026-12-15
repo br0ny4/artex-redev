@@ -126,8 +126,19 @@
   流量索引（`exchange_bodies.resp_body`）里也没有原文；对照组确认干净响应原样通过。
   顺序由用例钉死：`applyResponsePolicy` 在 `record` 之前。
 
+- **分类型细则（规范第六章）**：新增 `policy/type_rules.go`，把三条能从请求本身判定的行为边界
+  做成硬拒（在线域生效，离线域包跳过）：6.3 XSS 验证只准 `console.log`，
+  `alert(`/`prompt(`/`confirm(`/`document.cookie` 命中即拒 `R6_xss_payload`；
+  6.1/6.2 列表取样——`limit>100`、`page>20`、`offset>1000` 拒 `R6_bulk_fetch`（取 1~3 条放行）；
+  6.6 短信/通知只认 `test_accounts[].bound_contact` 的手机号/邮箱，真实联系方式
+  （query 或 JSON body 里的 phone/mobile/email 等参数）拒 `R6_contact_real_target`。
+  其余 6.4/6.5/6.7 由命令白名单与 hostguard 近似，6.8/6.9（资金/CSRF）仍靠语义分级 + R9 红线。
+
 ### 测试
 
+- **分类型细则**：XSS 弹窗四形态被拒、`console.log` 对照不误伤；批量取数四形态被拒、
+  `limit=3&page=1` 放行；真实手机号（query 与 JSON body）被拒、测试账号绑定号不命中 6.6
+  （`policy/type_rules_test.go`）。
 - **在线侦察域**：包配置断言（spec.id、无测试账号、`vuln_samples/send_actions=0`、情报源白名单、带外为空、
   `zmap` 默认禁用）；情报源只读判定（GET crt.sh 放行、POST crt.sh 拒、非白名单外网主机不放行）；
   按模板装引擎后 pack=bounty-recon、强制录制、情报源可用（`policy/packs_test.go`）。
