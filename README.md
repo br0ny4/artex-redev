@@ -74,7 +74,7 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 
 ## 进展与计划
 
-> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-12-15（分类型细则：XSS 弹窗外带 / 批量取数 / 真实联系方式硬边界）。
+> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-12-18（L2 出网收口默认化：compose 默认 internal + 唯一 egress，附 opt-out / 白名单 / 验收脚本）。
 > 状态：✅ 已完成 · 🚧 进行中 · 📋 计划中
 
 ### 当前状态
@@ -84,7 +84,9 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
   `browser-pentest`（浏览器/单页应用）、`binary-re`（离线逆向）、`source-audit`（源码审计）、
   `malware-triage`（样本分诊）。
 - **执行层**：L1 命令出口（含宿主机边界）、浏览器动作出口（只读/写/脚本三分类）、
-  L2 出网收口、L3 请求/响应判定、预算与 Stop-All、哈希链判定审计；未配置 engagement 时保持上游行为。
+  L2 出网收口（**默认开启**：`docker-compose.yml` 里 artex/postgres 只挂 `internal` 网络、
+  唯一出口是 `egress` squid；`verify.sh` 一条命令验收"无默认路由/裸 TCP 被拦/经代理 200"）、
+  L3 请求/响应判定、预算与 Stop-All、哈希链判定审计；未配置 engagement 时保持上游行为。
 - **证据链**：三道准入门（PoC 可复现 ≥2 次 / 反例 ≥5 条 / 跨源撞车 ≥3 次且复核留痕）；
   候选与逐跳可达性工件（证据由平台核对，不采信自称）。
 - **可观测**：`GET /api/policy/budget` 返回按任务的预算余量（请求/样本/发送/PII…），
@@ -131,12 +133,12 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 
 ### 下一步（按优先级）
 
-1. **L2 netns 自动化**：把 `deploy/egress-lockdown` 从"建议"变成 compose 默认。
-2. **CDP WebSocket 帧捕获**：现在的 `chrome-devtools-mcp` 没有帧级接口，需要小 CDP shim
+1. **CDP WebSocket 帧捕获**：现在的 `chrome-devtools-mcp` 没有帧级接口，需要小 CDP shim
    （`Network.webSocketFrameReceived`）才能把 WS 业务也纳入 L3。
-3. **P4 蓝队域包**（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104）。
-4. 规范 6.8/6.9（资金/CSRF）与 3.x 计数器、5.x 样本仍是声明式近似，
+2. **P4 蓝队域包**（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104）。
+3. 规范 6.8/6.9（资金/CSRF）与 3.x 计数器、5.x 样本仍是声明式近似，
    见 [`docs/redev/11-compliance-matrix.md`](docs/redev/11-compliance-matrix.md) §3。
+4. **发布**：下一个版本带上 `bounty-recon`、`browser-pentest`、候选工件与 L2 默认收口。
 
 已落地的实现与"为什么这么定"记录在 [`docs/redev/05-decisions.md`](docs/redev/05-decisions.md)；
 设计细节见 [`docs/redev/04-policy-engine.md`](docs/redev/04-policy-engine.md)。
@@ -338,15 +340,20 @@ export ARTEX_ENGAGEMENT_FILE=./policy/browser-pentest/deployment-context.yaml
   把浏览器代理指向 ARTEX 录制代理，否则只剩动作判定一层。
 - **边界**：WebSocket 帧级流量还抓不到（需 CDP shim），前端 0day 的"能点不能看"是已知缺口。
 
-### 4. 锁定出网（L2，强烈建议）
+### 4. 锁定出网（L2，默认开启）
 
-只靠代理挡不住 `nmap`/裸 TCP。把容器出口收口到唯一代理：
+只靠代理挡不住 `nmap`/裸 TCP。从 v0.4 起 `docker compose up -d` **默认**就把容器出口
+收口到唯一 egress 代理（`internal` 网络无默认路由 + `egress` squid，代理变量默认指向它）：
 
 ```bash
-docker compose -f docker-compose.yml -f deploy/egress-lockdown/docker-compose.egress.yml up -d
+docker compose up -d                       # 默认就收口，不需要叠 -f
+./deploy/egress-lockdown/verify.sh artex   # 三条验收：无默认路由 / 裸 TCP 被拦 / 经代理 200
 ```
 
-验收命令与原理见 [`deploy/egress-lockdown/README.md`](deploy/egress-lockdown/README.md)。
+生产建议再给 egress 挂 `deploy/egress-lockdown/squid-allowlist.conf` 出站白名单；
+明确知道风险要放开直连时叠 `deploy/egress-lockdown/docker-compose.open-egress.yml`（opt-out）。
+裸机部署用 `netns-egress.sh`（netns + nftables default drop）。
+原理、验收、白名单与限制见 [`deploy/egress-lockdown/README.md`](deploy/egress-lockdown/README.md)。
 
 ## 目录结构
 
@@ -366,7 +373,7 @@ intercept/   可配置拦截规则 + 人工审批
 db/          PostgreSQL（schema.sql 幂等迁移）
 server/      HTTP API / 任务引擎 / MCP 编排 / 通知 / 策略 API
 web/         Next.js 前端
-deploy/      部署补充（egress-lockdown = L2 出网强制）
+deploy/      部署补充（egress-lockdown = L2 出网强制：默认 compose 收口 + 验收脚本/白名单/netns 脚本）
 docs/redev/  设计与决策文档（必读）
 skills/      内置 skill
 ```

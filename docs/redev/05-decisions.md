@@ -357,14 +357,29 @@
 - **复盘条件**：出现"正常请求被 R6_* 误拒"就记录现场并调阈值/键名表；若需逐域开关，
   把规则挪到域包 `semantics` 段而非全局。
 
+## D22 · L2 出网收口从"建议叠加"变成 compose 默认（2026-12-18）
+
+- **决定**：把 internal 网络 + 唯一 egress（squid）直接写进 `docker-compose.yml` 与
+  `docker-compose.local.yml` 的默认拓扑；旧 `-f deploy/egress-lockdown/docker-compose.egress.yml`
+  保留为幂等兼容 shim；另给 `docker-compose.open-egress.yml` 作明确 opt-out（给 artex/postgres
+  再挂一个非 internal 的 `open` 网络）；补 `squid-allowlist.conf` 白名单示例、`verify.sh`、
+  `netns-egress.sh` 与 `deploy/egress-lockdown/compose_test.go`（结构断言）。
+- **理由**："默认关闭的开关 = 大多数部署没开"：此前要用户记得叠 `-f`，忘了就退回只剩 L3 一层，
+  `nmap`/裸 TCP 直接绕过。默认收口后 `docker compose up -d` 一步到位，`verify.sh` 能当场证明
+  "无默认路由 / 裸 TCP 被拦 / 经 egress 200"。
+- **代价**：默认多一个 egress 容器（需拉 `ubuntu/squid:latest`，拉不到可用 `ARTEX_EGRESS_IMAGE`
+  换镜像）；不挂白名单时 egress 是开放代理（README 已写生产要挂 `squid-allowlist.conf`）；
+  opt-out 会重新打开 raw-socket 缺口；`netns-egress.sh` 只有 `bash -n`，没在 CI 起网络验证
+  （容器路径才是实测过的：2026-12-18 默认栈三项 PASS，opt-out 后直连恢复）。
+- **复盘条件**：默认 compose 起不来（egress 镜像拉不到 / 网络冲突）→ 先查 `ARTEX_EGRESS_IMAGE`；
+  若部署普遍选择 opt-out → 说明默认值太重，改成安装向导里强制选择而不是默认开。
+
 ---
 
 # 下一步（自主执行顺序）
 
-1. **L2 netns 自动化**：把 `deploy/egress-lockdown` 从"建议"变成 compose 默认（非 compose 部署给 netns 脚本）。
-2. **CDP WebSocket 帧捕获**：现在的 `chrome-devtools-mcp` 没有帧级接口，需要小 CDP shim
+1. **CDP WebSocket 帧捕获**：现在的 `chrome-devtools-mcp` 没有帧级接口，需要小 CDP shim
    （`Network.webSocketFrameReceived`）才能把 WS 业务也纳入 L3。
-3. **P4 蓝队域包**（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104）。
-4. 规范 6.8/6.9（资金/CSRF）与 3.x 计数器、5.x 样本仍是声明式近似（见 11 §3）。
-5. **发布**：v0.3.0 已发布（5 平台 zip + SHA256SUMS + GHCR 多架构，实测 `docker pull` 可拉取）；
-   下一个版本带上 `bounty-recon`、`browser-pentest` 与候选工件。
+2. **P4 蓝队域包**（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104）。
+3. 规范 6.8/6.9（资金/CSRF）与 3.x 计数器、5.x 样本仍是声明式近似（见 11 §3）。
+4. **发布**：下一个版本带上 `bounty-recon`、`browser-pentest`、候选工件与 L2 默认收口。

@@ -1,0 +1,23 @@
+# ⚠️ opt-out：明确知道风险时，临时关闭 L2 出网收口。
+#
+# 默认 compose 是 internal 网络 + 唯一 egress 代理（raw socket 出不去）。叠加本文件后，
+# artex / postgres 额外挂上 `open`（非 internal）网络 → 有默认路由，可直连互联网。
+# 这会让 nmap / 裸 TCP / 直连 IP 绕过 L3 判定。只在「离线实验室 / 内网靶场 / 明确接受
+# 残留风险」的场景使用：
+#
+#   docker compose -f docker-compose.yml \
+#     -f deploy/egress-lockdown/docker-compose.open-egress.yml up -d
+#
+# 恢复收口：不带 -f 重新 up -d（compose 会重建网络归属），并确认 egress 仍在。
+
+services:
+  postgres:
+    networks:
+      - open
+
+  artex:
+    networks:
+      - open
+
+networks:
+  open: {}

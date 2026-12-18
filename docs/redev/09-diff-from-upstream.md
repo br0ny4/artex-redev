@@ -42,7 +42,7 @@
 |---|---|---|
 | L1 命令/工具 | `guard` PreToolUse 前置 `applyPolicy` | 破坏性命令、内联解释器、`base64 -d \| sh`、敏感文件读取、靶标范围判定 |
 | L3 请求出口 | `traffic/policy.go` | 命中即**不发包**，回 403 + `X-ArtEx-Policy`（说明"平台管控·非目标防御，未发送到目标"）；响应命中源码/密钥/超限则替换正文，原文不进模型上下文 |
-| L2 出网收口 | `deploy/egress-lockdown/` | `internal: true` 网络 + 唯一 egress 代理（squid），`ARTEX_GLOBAL_PROXY`/`ARTEX_LLM_PROXY` 兜底 |
+| L2 出网收口 | `deploy/egress-lockdown/` + 默认 compose | **默认开启**：`internal: true` 网络 + 唯一 egress 代理（squid），`ARTEX_GLOBAL_PROXY`/`ARTEX_LLM_PROXY` 默认指向 egress；`verify.sh` 验收、`open-egress` opt-out、`squid-allowlist.conf` 白名单 |
 | 审计 | `db/policy_decisions` + `server/policy_api.go` | 每条判定哈希链（prev_hash/hash）、`GET /api/policy/chain` 可校验，判定写入不阻塞判定路径 |
 | 停止 | `policy/hold.go` + `server/policy_hold_*.go` | 范围不明/语义判不清/预算耗尽/窗口过期 → **全量停止**（Stop-All），任务暂停省 token，操作员答复后才恢复 |
 
@@ -112,7 +112,7 @@ Go 文件 354 → 369
 （门状态查询、反例增删、撞车记录增删、撞车平台代检、撞车复核、PoC 写入/删除、PoC 平台重放）、
 候选 ×7（列表/新建/详情/加跳/删跳/改状态/转结论）
 （status/decisions/chain 三个端点发布快照时已有）
-新增测试函数 112 个（相对基线）：policy +33、guard +3、vulngate +20、novelty +6、vulnpipe +3、server +24、db +2、agent +1、traffic +1、docscheck +1
+新增测试函数 115 个（相对基线）：policy +33、guard +3、vulngate +20、novelty +6、vulnpipe +3、server +24、db +2、agent +1、traffic +1、docscheck +1、deploy +3
 （包内总量：policy 53、vulngate 20、novelty 6、vulnpipe 3）
 ```
 

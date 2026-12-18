@@ -134,8 +134,22 @@
   （query 或 JSON body 里的 phone/mobile/email 等参数）拒 `R6_contact_real_target`。
   其余 6.4/6.5/6.7 由命令白名单与 hostguard 近似，6.8/6.9（资金/CSRF）仍靠语义分级 + R9 红线。
 
+- **L2 出网收口默认化**：`docker-compose.yml` 与 `docker-compose.local.yml` 默认把 artex/postgres
+  只挂 `internal` 网络（无默认路由、raw socket 出不去），新增唯一有外网的 `egress` 容器
+  （`ubuntu/squid:latest`，可用 `ARTEX_EGRESS_IMAGE` 覆盖），`ARTEX_GLOBAL_PROXY` /
+  `ARTEX_LLM_PROXY` 默认指向 `http://egress:3128`。旧叠加命令保留为幂等 shim
+  （`deploy/egress-lockdown/docker-compose.egress.yml`）；新增 `docker-compose.open-egress.yml`
+  作为明确 opt-out（再挂一个非 internal 的 `open` 网络）；补上 README 一直提到却缺失的
+  `squid-allowlist.conf` 白名单示例（Squid 6.13 `-k parse` 通过）；新增 `verify.sh` 一条命令验收
+  （无默认路由 / 裸 TCP 被拦 / 经 egress 200）与 `netns-egress.sh`（裸机 netns + nftables 模板）。
+
 ### 测试
 
+- **L2 默认收口**：compose 结构断言——默认拓扑里 artex/postgres 只能挂 `internal`、egress 同时挂
+  `internal`+`egress`、代理变量默认指向 `http://egress:3128`、`internal.internal=true`、
+  opt-out 覆盖必须接上 `open` 网络、兼容 shim 拓扑一致、两个脚本过 `bash -n`
+  （`deploy/egress-lockdown/compose_test.go`）。实跑：默认 compose 栈 `verify.sh artex-l2test` 三项 PASS；
+  叠 opt-out 后 artex 出现默认路由并能直连 `1.1.1.1:443`（反证 opt-out 生效）。
 - **分类型细则**：XSS 弹窗四形态被拒、`console.log` 对照不误伤；批量取数四形态被拒、
   `limit=3&page=1` 放行；真实手机号（query 与 JSON body）被拒、测试账号绑定号不命中 6.6
   （`policy/type_rules_test.go`）。

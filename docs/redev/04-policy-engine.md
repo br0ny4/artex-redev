@@ -51,7 +51,7 @@
             L5 挂起与问答层  Stop-All + 操作员问答通道 + 恢复条件（规范 7.3）
 ```
 
-- **L2 是绕过分析的关键**：只靠代理（L3）等于把 raw socket（nmap、自定义 TCP、reverse shell）全放过。netns 必须 **default drop**，仅放行代理地址 + 本次 engagement 显式授权的裸 TCP 目标。**已落地**：`deploy/egress-lockdown/`（compose `internal` 网络 + 唯一 egress 代理 + `ARTEX_GLOBAL_PROXY`），裸机模板见该目录 README。
+- **L2 是绕过分析的关键**：只靠代理（L3）等于把 raw socket（nmap、自定义 TCP、reverse shell）全放过。netns 必须 **default drop**，仅放行代理地址 + 本次 engagement 显式授权的裸 TCP 目标。**已落地且默认开启**：`docker-compose.yml`/`docker-compose.local.yml` 默认 `internal` 网络 + 唯一 egress 代理 + `ARTEX_GLOBAL_PROXY`；`verify.sh` 验收，`open-egress` opt-out，裸机 `netns-egress.sh`，见 `deploy/egress-lockdown/README.md`。
 - **L3 是语义与预算的主战场**，也是唯一能看到"请求真实长什么样"的地方。**已落地**：`traffic/policy.go`（请求前判定→不发包回 403；响应侧命中即截断→原文不进模型上下文），判定经 `server/policy_audit.go` 异步落 `policy_decisions`（hash chain）。
 - **L4/L5 负责"停得住、说得清"**，对应规范第七章、第八章。
 
