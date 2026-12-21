@@ -2,7 +2,7 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [Fork-0.5.0] - 2026-12-21
 
 ### 新增
 
@@ -13,6 +13,11 @@
   「系统 → LLM → 新建」顶部点一下即预填格式、Base URL、模型与思考参数，只需补 API Key；预设只预填、
   不落库、不自动激活，保存仍走 `POST /api/llm/profiles`。设置页「DeepSeek 官方联网搜索」提示补了引导。
   细节见 `docs/redev/12-llm-presets.md`。
+
+### 文档
+
+- README 快速开始：Docker 默认栈端口冲突 / `portfwd` 半初始化后的恢复步骤；`.env.example` 把
+  `ARTEX_TAG` 钉到版本（`v0.5.0`），并说明本机 `latest` 缓存旧了要先 `docker compose pull`。
 
 ### 测试
 

@@ -43,7 +43,7 @@ cp .env.example .env      # 打开 .env，把 POSTGRES_PASSWORD=change-me-please
 docker compose up -d      # 首次会拉 4 个镜像（artex / postgres / egress / portfwd），等 20–60 秒
 ```
 
-> `.env.example` 里 `ARTEX_TAG` 已钉在本次发布（`v0.4.0`），所以新 clone 不会捡到本机残留的旧 `latest` 缓存；
+> `.env.example` 里 `ARTEX_TAG` 已钉在本次发布（`v0.5.0`），所以新 clone 不会捡到本机残留的旧 `latest` 缓存；
 > 以后升级把 `ARTEX_TAG` 改成新版本（或 `latest`）再 `docker compose pull && docker compose up -d`。
 
 确认起来了：
@@ -51,11 +51,11 @@ docker compose up -d      # 首次会拉 4 个镜像（artex / postgres / egress
 ```bash
 docker compose ps                     # 期望 4 个容器 Up：artex、postgres(healthy)、egress、portfwd
 curl -s http://127.0.0.1:8787/api/health
-# {"ok":true,"service":"artex","version":"0.4.0"}
+# {"ok":true,"service":"artex","version":"0.5.0"}
 ```
 
 > 之前装过旧版、或 `curl` 回来 `"version":"0.3.0"` / 页面上没有新功能？`docker compose up -d` 只在本地**没有**镜像时才拉；
-> `latest` 缓存旧了要先 `docker compose pull && docker compose up -d`（或 `.env` 里固定 `ARTEX_TAG=v0.4.0`）。
+> `latest` 缓存旧了要先 `docker compose pull && docker compose up -d`（或 `.env` 里固定 `ARTEX_TAG=v0.5.0`）。
 >
 > 为什么有 4 个容器：`postgres` 是数据库；`egress` 是唯一出网口（squid，默认就收口，见 [L2 出网收口](#l2-出网收口默认开启)）；
 > `portfwd` 只负责把宿主机 `127.0.0.1:8787/8788` 转发进 `artex`。Docker Desktop 下，只挂 `internal`
@@ -178,7 +178,7 @@ export ARTEX_ENGAGEMENT_FILE=./policy/web-pentest/deployment-context.yaml
 | `docker compose up` 报 `Bind for 127.0.0.1:8787 failed: port is already allocated` | 8787 被别的栈/程序占着（`lsof -nP -iTCP:8787 -sTCP:LISTEN`）。停掉占用者或改 `portfwd.ports` 左半；**已冲突过再重试仍打不开** → `docker compose up -d --force-recreate portfwd`（首次失败时 portfwd 只挂上了 internal 网络，`up -d` 不会自动重建它） |
 | `127.0.0.1:8787` 打不开 | 先 `docker compose ps` 看 4 个容器是否都 Up（首启等 20–60 秒）；`curl -s http://127.0.0.1:8787/api/health` 应为 200；不行看 `docker compose logs artex`。端口只绑回环，远程访问要改 `portfwd.ports` 的绑定 |
 | 日志 `[policy] 未配置 ARTEX_ENGAGEMENT_FILE` | `.env` 里没加 `ARTEX_ENGAGEMENT_FILE=`，或文件不在 `./data/engagement.yaml`；Docker 必须写容器内路径 `/app/data/engagement.yaml` |
-| `/api/health` 版本是 0.3.0 / 日志 `[policy] 未启用：…未知域包` | 镜像不是最新（本机 `latest` 缓存旧了；v0.3.0 没有 bounty-recon 等新域包）：`docker compose pull && docker compose up -d`，或 `.env` 里设 `ARTEX_TAG=v0.4.0` |
+| `/api/health` 版本是 0.3.0 / 日志 `[policy] 未启用：…未知域包` | 镜像不是最新（本机 `latest` 缓存旧了；v0.3.0 没有 bounty-recon 等新域包）：`docker compose pull && docker compose up -d`，或 `.env` 里设 `ARTEX_TAG=v0.5.0` |
 | 页面显示「前端未内嵌到此二进制」 | 你是源码 `go build` 的，没带 `-tags embedui` 或没先构建前端；用 `./build.sh`（路线 B）或 Docker |
 | 不知道初始化口令 / 填口令 403 | `docker compose logs artex \| grep 初始化口令`；或 `.env` 里设 `ARTEX_SETUP_TOKEN=` 后 `docker compose up -d` |
 | 登录报「用户名或密码错误」 | 用户名固定大写的 `ARTEX`；忘了密码 → `./reset-password.sh -m docker` |
@@ -453,7 +453,7 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 
 ### 当前状态
 
-- **版本线**：**Fork-0.4.0 已发布**（5 平台二进制 + GHCR 多架构镜像，`latest` 即 v0.4.0）。
+- **版本线**：**Fork-0.5.0 已发布**（5 平台二进制 + GHCR 多架构镜像，`latest` 即 v0.5.0；相对 v0.4.0 只多了 LLM 预设与两条 README 修复）。
 - **开箱可用**：fresh clone → `cp .env.example .env` → `docker compose up -d` 四容器起栈（artex / postgres / egress / portfwd），
   `curl 127.0.0.1:8787/api/health` 即刻 200；`verify.sh` 四条验收通过（2026-12-21 实测）。
   Docker Desktop 下只挂 `internal` 网络的容器不发布宿主机端口 → 改由 `portfwd`（socat）转发
@@ -550,7 +550,7 @@ data/        运行时数据（挂载到容器 /app/data；engagement.yaml、产
 - 提交规范：`type(scope): summary`（feat/fix/refactor/docs/test/chore/security）。
 - 每个安全相关改动**必须带回归测试**；策略层改动还要补合规矩阵用例。
 - **每次提交都要更新 README「进展与计划」**（当前状态 / 里程碑 / 下一步），保证文档不是过时叙事。
-- 改 README 里的命令/路径后，请在 fresh clone 上照做一遍（本次 v0.4.0 的快速开始就是这么验的）。
+- 改 README 里的命令/路径后，请在 fresh clone 上照做一遍（v0.4.0/0.5.0 的快速开始就是这么验的）。
 - 提交前跑：`go build ./... && go vet ./... && go test ./...`（需要 PostgreSQL；CI 的串行策略与
   已知 flake 清单见 [`docs/redev/06-ci.md`](docs/redev/06-ci.md)）。
 - 安全问题请走私密渠道（见 [`SECURITY.md`](SECURITY.md)），不要公开提 issue。
