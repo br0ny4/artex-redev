@@ -165,6 +165,7 @@ export ARTEX_ENGAGEMENT_FILE=./policy/web-pentest/deployment-context.yaml
 | 症状 | 原因与解法 |
 |---|---|
 | `docker compose up` 报 `required variable POSTGRES_PASSWORD is missing` | 没 `cp .env.example .env`，或没改里面的 `POSTGRES_PASSWORD`（唯一必填项） |
+| `docker compose up` 报 `Bind for 127.0.0.1:8787 failed: port is already allocated` | 8787 被别的栈/程序占着（`lsof -nP -iTCP:8787 -sTCP:LISTEN`）。停掉占用者或改 `portfwd.ports` 左半；**已冲突过再重试仍打不开** → `docker compose up -d --force-recreate portfwd`（首次失败时 portfwd 只挂上了 internal 网络，`up -d` 不会自动重建它） |
 | `127.0.0.1:8787` 打不开 | 先 `docker compose ps` 看 4 个容器是否都 Up（首启等 20–60 秒）；`curl -s http://127.0.0.1:8787/api/health` 应为 200；不行看 `docker compose logs artex`。端口只绑回环，远程访问要改 `portfwd.ports` 的绑定 |
 | 日志 `[policy] 未配置 ARTEX_ENGAGEMENT_FILE` | `.env` 里没加 `ARTEX_ENGAGEMENT_FILE=`，或文件不在 `./data/engagement.yaml`；Docker 必须写容器内路径 `/app/data/engagement.yaml` |
 | `/api/health` 版本是 0.3.0 / 日志 `[policy] 未启用：…未知域包` | 镜像不是最新（本机 `latest` 缓存旧了；v0.3.0 没有 bounty-recon 等新域包）：`docker compose pull && docker compose up -d`，或 `.env` 里设 `ARTEX_TAG=v0.4.0` |
