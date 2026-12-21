@@ -17,19 +17,26 @@
 │    │                                              │        │
 │    └──► postgres                                  │        └──► 互联网（唯一出口）
 └───────────────────────────────────────────────────┘
-```
+        ▲  portfwd（socat，同时挂 internal + edge）把 127.0.0.1:8787/8788 转给 artex
 
 - `artex` 与 `postgres` 只接 `internal`，没有默认路由 → `nmap`/裸 TCP/直连 IP 全部不可达；
 - 所有 HTTP(S) 走 ARTEX 自己的录制代理（L3 判定），代理再把上游指到 `egress`
   （`ARTEX_GLOBAL_PROXY=http://egress:3128`）；
 - LLM 调用走 `ARTEX_LLM_PROXY=http://egress:3128`（同一个唯一出口）。
 
+**为什么还有 `portfwd`**：Docker Desktop 29.x（macOS）实测——只挂 `internal: true` 网络的容器
+**不会**发布宿主机端口（`docker inspect` 里 `HostConfig.PortBindings` 有记录，但
+`NetworkSettings.Ports` 是空的 `{"8787/tcp":[]}`，`docker ps` 只显示 `8787/tcp`，`curl 127.0.0.1:8787` 连不上）。
+所以 artex 自己不 `ports:`，改由 `portfwd`（`alpine/socat`，同时挂 `internal` 与一个普通的
+`edge` 网络）把 `127.0.0.1:8787 → artex:8787`、`127.0.0.1:8788 → artex:8788` 转进去。
+它只做这两个固定目标的 TCP 转发，不做任何判定，也不是通用代理。Linux 上同样走 portfwd，行为一致。
+
 ## 用法（默认开启）
 
 ```bash
 # 仓库根目录
 cp .env.example .env          # 填 POSTGRES_PASSWORD
-docker compose up -d          # 默认就起 artex + postgres + egress，网络是 internal
+docker compose up -d          # 默认就起 artex + postgres + egress + portfwd，网络是 internal
 ```
 
 `docker-compose.local.yml`（本地 build）同理，也默认收口。
@@ -40,8 +47,9 @@ docker compose up -d          # 默认就起 artex + postgres + egress，网络�
 ./deploy/egress-lockdown/verify.sh artex     # 项目名默认 artex，-p 指定过就传它
 ```
 
-脚本做三件事并逐项 PASS/FAIL：① artex 容器没有默认路由；② 裸 socket 直连 `1.1.1.1:443`
-被 `Network is unreachable` 拦住；③ 经 `egress:3128` 的 HTTP 200。也可以手动跑：
+脚本做四件事并逐项 PASS/FAIL：① artex 容器没有默认路由；② 裸 socket 直连 `1.1.1.1:443`
+被 `Network is unreachable` 拦住；③ 经 `egress:3128` 的 HTTP 200；④ 宿主机 `127.0.0.1:8787/api/health` 可达
+（这条抓的就是 Docker Desktop 下"容器起来了但端口没发布"的坑）。也可以手动跑：
 
 ```bash
 docker compose exec artex sh -c 'cat /proc/net/route'      # 只应看到 internal 网段

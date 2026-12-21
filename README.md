@@ -16,6 +16,363 @@
 
 ---
 
+> **第一次用？** 直接看 [5 分钟开始](#5-分钟开始照做就行)：A1–A6 跟着敲完，你会得到一个能登录、能配模型、
+> 能建任务、带授权范围与出网收口的实例。报错对照 [常见问题](#卡住了常见问题)。
+> 想知道"这是什么、为什么 fork、和上游差在哪"：看 [这是什么](#这是什么) 往下。
+
+## 5 分钟开始（照做就行）
+
+推荐 **Docker** 路线（A）：数据库、出网收口、端口转发全都替你配好，两条命令起栈。
+要改代码或不想用 Docker，看 [路线 B](#b--源码运行要改代码--不想用-docker)。
+
+### 你需要什么
+
+| 路线 | 前提 |
+|---|---|
+| **A · Docker（推荐）** | Docker Desktop，或 Linux 上的 Docker Engine + Compose v2（`docker compose version` 有输出）；能访问 ghcr.io 与 Docker Hub；空闲磁盘约 3 GB |
+| **B · 源码** | Go 1.26+、Node 20+（推荐 22，自带 npm）、rsync；PostgreSQL 16（没有就用 B 里那一行 `docker run` 起） |
+
+### A · Docker（推荐）
+
+#### A1. clone → 填一个密码 → 起栈
+
+```bash
+git clone https://github.com/br0ny4/artex-redev.git
+cd artex-redev
+cp .env.example .env      # 打开 .env，把 POSTGRES_PASSWORD=change-me-please 改成你自己的密码（唯一必填）
+docker compose up -d      # 首次会拉 4 个镜像（artex / postgres / egress / portfwd），等 20–60 秒
+```
+
+确认起来了：
+
+```bash
+docker compose ps                     # 期望 4 个容器 Up：artex、postgres(healthy)、egress、portfwd
+curl -s http://127.0.0.1:8787/api/health
+# {"ok":true,"service":"artex","version":"0.4.0"}
+```
+
+> 为什么有 4 个容器：`postgres` 是数据库；`egress` 是唯一出网口（squid，默认就收口，见 [L2 出网收口](#l2-出网收口默认开启)）；
+> `portfwd` 只负责把宿主机 `127.0.0.1:8787/8788` 转发进 `artex`。Docker Desktop 下，只挂 `internal`
+> 网络的容器发布不了端口，所以 artex 不自己发布端口，统一走 portfwd——这是默认拓扑的一部分，不需要你动手。
+
+#### A2. 拿初始化口令，设置管理员密码
+
+```bash
+docker compose logs artex | grep 初始化口令
+# [auth] 初始化口令（首次 /setup 需要；可用 ARTEX_SETUP_TOKEN 覆盖）：5f3c…（32 位十六进制）
+```
+
+浏览器打开 <http://127.0.0.1:8787> → 粘贴口令 → 设管理员密码 → 进入控制台。
+以后登录：**用户名固定 `ARTEX`**（登录页已填好），密码是你刚设的。
+
+- 不想翻日志：在 `.env` 里加 `ARTEX_SETUP_TOKEN=你自定的口令`，再 `docker compose up -d`。
+- 忘了密码：`./reset-password.sh -m docker`。
+
+#### A3. 配一个 LLM（不配的话任务不会跑）
+
+界面：**系统 → LLM → 新建** → 填「名称 / 格式（Anthropic 或 OpenAI）/ 模型 / Base URL / API Key」→ 保存 →
+**在卡片上点「设为激活」**（新建不会自动激活）。
+
+也可以写进 `.env`（选一种；改完 `docker compose up -d`）：
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-...
+# 或 OpenAI 兼容网关：
+OPENAI_API_KEY=sk-...
+ARTEX_LLM_PROVIDER=openai          # anthropic | openai
+ARTEX_LLM_MODEL=gpt-4o
+ARTEX_LLM_BASE_URL=https://api.openai.com/v1
+```
+
+没配好时日志里会有一行 `no LLM provider configured`，任务不会跑。
+
+#### A4. 跑第一个任务
+
+**任务 → 新建任务** → 填「描述」（测什么、背景）与「目标」（要达成什么）→ 开始。
+
+> 此时还没启用规范执行层（见 A5），平台保持上游行为：只记录不拦截。**真要对授权目标动手，先做 A5。**
+
+#### A5. 启用规范执行层（做授权测试 / 离线分析前必做）
+
+不启用也能跑，但范围 / 语义 / 预算 / 审计都不生效（启动日志会写 `未配置 ARTEX_ENGAGEMENT_FILE`）。
+启用 = 在 `data/` 放一份**部署上下文** + 在 `.env` 里指向它（Docker 里写**容器内路径** `/app/data/...`）：
+
+```bash
+# 1) 抄一份模板（在线授权测试用 web-pentest；其它六种域包见「该用哪个域包」）
+cp policy/web-pentest/deployment-context.example.yaml data/engagement.yaml
+
+# 2) 编辑 data/engagement.yaml：
+#    - window.starts_at / ends_at 改成覆盖【现在】的时间窗
+#      （模板里是 2026-11 的示例，过期后每条请求都会被 R0_out_of_window 拒）
+#    - scope.domains / test_accounts / report.channel / artifacts.dir 按你的授权填
+
+# 3) .env 里加一行（注意是容器内路径），重建 artex 让它生效
+echo 'ARTEX_ENGAGEMENT_FILE=/app/data/engagement.yaml' >> .env
+docker compose up -d
+docker compose logs artex | grep policy | tail -5
+```
+
+看到这两行即成功：
+
+```
+[policy] 已启用 engagement=ENG-2026-001 模式=hard 规范版本=2.5 握手串="[RULES_LOADED v2.5]"
+[policy] 规范执行层已启用：强制开启流量录制（否则 L3 判定会被绕过）
+```
+
+之后打开 **系统 → 规范执行**（`/system/policy`）：状态、挂起、判定流水、审计链校验都在这。
+
+#### A6. 验收 L2 出网收口（建议跑一次）
+
+```bash
+./deploy/egress-lockdown/verify.sh artex    # 参数 = compose 项目名（默认是目录名）
+# 4 条 PASS：无默认路由 / 裸 TCP 被拦 / 经 egress 200 / 宿主机 8787 可达
+```
+
+### B · 源码运行（要改代码 / 不想用 Docker）
+
+```bash
+# 1) 起一个本地 PostgreSQL（用你已有的也可以；记住 DSN）
+docker run -d --name artex-pg -p 5433:5432 -e POSTGRES_PASSWORD=artex -e POSTGRES_DB=artex postgres:16-alpine
+export ARTEX_PG_DSN='postgres://artex:artex@127.0.0.1:5433/artex?sslmode=disable'
+
+# 2) 一键构建：npm ci → 前端静态导出 → 同步到 server/webui/dist → 内嵌进二进制
+./build.sh                # 产物：dist/artex-<os>-<arch>/artex（Windows 为 .exe）
+
+# 3) 启动（默认只监听 127.0.0.1:8787；初始化口令打印在终端）
+./dist/artex-darwin-arm64/artex     # 换成你的 os/arch，例如 linux-amd64、windows-amd64/artex.exe
+```
+
+之后同 A2–A6；启用规范执行层用 shell 环境变量 + 宿主机路径：
+
+```bash
+export ARTEX_ENGAGEMENT_FILE=./policy/web-pentest/deployment-context.yaml
+./dist/artex-darwin-arm64/artex
+```
+
+- 若改用手工 `go build -o artex ./cmd/artex`：能编译，但**不带前端**，页面会显示
+  「前端未内嵌到此二进制」——要带 UI 必须 `-tags embedui` 且 `server/webui/dist` 存在（`./build.sh` 都做了）。
+- 只开发前端：`cd web && npm run dev`（API 仍需 `./artex` 在 8787）。
+- 需要 Go 1.26（见 `go.mod`）；Windows / 其它 shell 用等价的 export 写法。
+
+### 卡住了？常见问题
+
+| 症状 | 原因与解法 |
+|---|---|
+| `docker compose up` 报 `required variable POSTGRES_PASSWORD is missing` | 没 `cp .env.example .env`，或没改里面的 `POSTGRES_PASSWORD`（唯一必填项） |
+| `127.0.0.1:8787` 打不开 | 先 `docker compose ps` 看 4 个容器是否都 Up（首启等 20–60 秒）；`curl -s http://127.0.0.1:8787/api/health` 应为 200；不行看 `docker compose logs artex`。端口只绑回环，远程访问要改 `portfwd.ports` 的绑定 |
+| 日志 `[policy] 未配置 ARTEX_ENGAGEMENT_FILE` | `.env` 里没加 `ARTEX_ENGAGEMENT_FILE=`，或文件不在 `./data/engagement.yaml`；Docker 必须写容器内路径 `/app/data/engagement.yaml` |
+| 日志 `[policy] 未启用：…未知域包` | 镜像不是最新（v0.3.0 没有 bounty-recon 等新域包）：`docker compose pull && docker compose up -d`，或 `.env` 里设 `ARTEX_TAG=v0.4.0` |
+| 页面显示「前端未内嵌到此二进制」 | 你是源码 `go build` 的，没带 `-tags embedui` 或没先构建前端；用 `./build.sh`（路线 B）或 Docker |
+| 不知道初始化口令 / 填口令 403 | `docker compose logs artex \| grep 初始化口令`；或 `.env` 里设 `ARTEX_SETUP_TOKEN=` 后 `docker compose up -d` |
+| 登录报「用户名或密码错误」 | 用户名固定大写的 `ARTEX`；忘了密码 → `./reset-password.sh -m docker` |
+| 任务不跑 / 日志 `no LLM provider configured` | 还没配 LLM：系统 → LLM → 新建 → **设为激活**（A3） |
+| 每个请求都 `R0_out_of_window` | `data/engagement.yaml` 的 `window` 没改（模板是 2026-11 的示例时间） |
+| 一直挂起 `SCOPE_UNCERTAIN` | 目标不在 `scope.domains` 或 DNS 解析失败。去 **系统 → 规范执行** 看挂起问题并答复；在授权范围内就补进 scope 再 `docker compose up -d` |
+| 导出 409（0day 准入） | 三道门没补齐：PoC ≥2 次复现 + ≥5 条反例 + ≥3 次跨源撞车（平台代检记录要有人复核）。到漏洞详情 →「准入」页录入；要出草稿用 `force=1&reason=…` |
+| 改了 `.env` / engagement 不生效 | `docker compose up -d` 重建（`restart` 不会重读 `.env`）；只改 engagement 文件则 `docker compose restart artex` |
+| 8787 被占用 | 改 `docker-compose.yml` 里 `portfwd.ports` 的左半：`"127.0.0.1:18787:8787"` |
+| 拉不动 ghcr / egress / portfwd 镜像 | `.env` 里设 `ARTEX_IMAGE=`、`ARTEX_EGRESS_IMAGE=`、`ARTEX_PORTFWD_IMAGE=` 换源 |
+| 想放开直连（opt-out） | `docker compose -f docker-compose.yml -f deploy/egress-lockdown/docker-compose.open-egress.yml up -d`，见 [`deploy/egress-lockdown/README.md`](deploy/egress-lockdown/README.md) |
+| 想彻底重来 | `docker compose down -v`（连数据库一起删）→ `docker compose up -d` |
+
+### 该用哪个域包（选包 → 模板 → 启用）
+
+| 你要做什么 | 域包（`engagement.pack`） | 模板文件（都在 `policy/<包>/`） |
+|---|---|---|
+| 授权网站 / 接口渗透测试（可以打点） | `web-pentest` | `deployment-context.example.yaml` |
+| 赏金 / 众测前期侦察（只看不动） | `bounty-recon` | 同上 |
+| 浏览器 / 单页应用（CDP 工具） | `browser-pentest` | 同上 |
+| 二进制逆向 / 固件 / 需要动态运行样本 | `binary-re` | 同上 |
+| 源码审计 / 0day 挖掘 | `source-audit` | 同上 |
+| 恶意样本批量分诊（不执行） | `malware-triage` | 同上 |
+
+Docker 通用启用步骤（源码路线把 `data/engagement.yaml` 换成 `./policy/<包>/...` 并 `export`）：
+
+```bash
+cp policy/<包>/deployment-context.example.yaml data/engagement.yaml
+# 编辑 data/engagement.yaml：至少填授权时间窗 + scope
+#   web-pentest / bounty-recon / browser-pentest → scope.domains
+#   binary-re / malware-triage                 → scope.domains（情报源）+ scope.local_paths（样本目录）
+#   source-audit                               → scope.local_paths
+echo 'ARTEX_ENGAGEMENT_FILE=/app/data/engagement.yaml' >> .env
+docker compose up -d && docker compose logs artex | grep "已启用"
+```
+
+`engagement.pack` 在 yaml 里（模板已填好）；`GET /api/policy/status` 的 `pack` 与 **系统 → 规范执行**
+页面会显示当前生效的域策略。未知包名在启动时直接报错，不会静默回退。各域包细则见
+[六个域包](#六个域包详解)。
+
+---
+
+## 深入：规范执行层与域包
+
+### 执行层拦什么（启用策略后）
+
+只填一个部署上下文文件（[A5](#a5-启用规范执行层做授权测试--离线分析前必做)），平台就在三个出口强制判定：
+
+| 出口 | 行为 |
+|---|---|
+| **L1** 命令/工具 | 扫描器未审批、内联解释器、RCE 只读白名单、敏感文件读取、命令目标越界 → 拦截 |
+| **L3** 请求 | 范围外 / 删除类 / 覆盖类 / 资金类 / 未标注测试账号 → **不发包**，回平台管控 403 |
+| **L3** 响应 | 源码、配置、密钥、超限响应 → 截断，原文不进模型上下文 |
+| **L2** 出网 | 容器只有 `internal` 网络（无默认路由）+ 唯一 egress squid；`nmap`/裸 TCP 也出不去 |
+
+查看判定与证据链：`GET /api/policy/status`、`/api/policy/decisions`、`/api/policy/chain`。
+
+**需要人确认时全量停止**（规范 7.3）：范围归属不明 / 接口语义判不清 / 预算耗尽时，平台挂起整个
+engagement，把问题原样转给操作员；未获明确答复前所有请求与命令都被挡下。挂起时还会**暂停正在运行
+的任务**（等答复可能几小时，不暂停就是空烧 token），答复并恢复后自动续跑——只续跑因挂起被暂停的
+任务，操作员自己暂停的不动。
+
+页面入口：**系统 → 规范执行**（`/system/policy`）——答复挂起、看判定流水、校验审计链；
+仪表盘顶部会在全量停止时亮红，系统状态卡显示执行层状态与当前域包。
+
+```bash
+curl /api/policy/holds                        # 看当前挂起与问题
+curl -X POST /api/policy/holds/{id}/answer \
+     -d '{"answer":"已确认在授权范围内","resume":true}'   # 明确答复后才恢复
+```
+
+### 六个域包详解
+
+#### web-pentest（在线授权测试）
+
+在线域的红线按请求本身判定：范围外 / 归属不明 / 删除覆盖类 / 资金类 / 未标注测试账号的写操作都直接拦；
+响应命中源码、配置、密钥时替换成平台说明，原文不进模型。测试账号写在 `test_accounts`，
+写操作要标注账号。模板：`policy/web-pentest/deployment-context.example.yaml`。
+
+#### binary-re（离线逆向 / 固件 / 恶意代码）
+
+逆向与病毒分析不做 HTTP 测试，红线也不同（不能把样本送外网、不能在业务主机上跑样本），
+所以是一套独立域包：
+
+```bash
+cp policy/binary-re/deployment-context.example.yaml data/engagement.yaml
+# 填：产物目录（scope.local_paths）、情报源（VT/MB/OTX）、沙箱声明、授权时间窗
+# .env: ARTEX_ENGAGEMENT_FILE=/app/data/engagement.yaml
+docker compose up -d                     # 启动日志会打印 pack=binary-re
+```
+
+- 出网只允许情报回源（其余全禁）；`wine`/`qemu` 等能在宿主机跑样本的工具默认禁用；
+- 情报查询 200 次/任务、1 rps；送检（upload/submit/detonate）归 D 类需显式授权，未声明即拒绝；
+- 离线域包**不需要录制代理即可启动**（在线域没有代理直接拒绝启动），录制默认关、可随时开；
+- 离线/本地域只守**宿主机边界**，不按在线作业边界高频拦截：
+  - **始终拒绝**：`rm -rf /`、`dd of=/dev/sda`、`mkfs`、`shutdown`、`chmod -R 777 /`（含藏在
+    `python -c` 载荷里的同类动作）；直接执行 `scope.local_paths` 内的样本/被审计脚本；
+    读 `~/.ssh/id_rsa`、`/etc/shadow` 这类宿主机凭据。
+  - **离线域放行**（`runtime.host_boundary`）：`python -c` 做一次性计算、样本里出现 `shadow`/`.env`
+    字样（敏感判定只认路径形态）、命令连 `127.0.0.1` 本地辅助服务。
+  - 仍有边界在人工侧：经脚本/编码把产物外传，依赖 L2 出网白名单阻挡目的地。
+
+详见 [`docs/redev/07-domain-packs.md`](docs/redev/07-domain-packs.md) §2.2。
+
+#### source-audit（源码审计 / 0day 挖掘）
+
+授权范围是**目录清单**而不是域名：
+
+```bash
+cp policy/source-audit/deployment-context.example.yaml data/engagement.yaml
+# 填：scope.local_paths（只读副本目录）、产物目录、报告出口、授权时间窗
+```
+
+- 默认**零出网**：审计工具（semgrep / Joern / ast-grep / rg / tree-sitter）本地跑，只有报告通道可用；
+  需要拉规则/查 CVE 要显式加白名单。
+- 被审计源码只读：原地改源码命中红线，补丁与 PoC 只能写进产物目录。
+- `ssh`/`scp`/`rsync`/`nc`/`curl`/`wget` 等外传类命令默认禁用；`git push` 归 D 类需显式授权。
+- 接 `semgrep mcp` / 本地 MCP 审计服务器见 [MCP 工具模板](#mcp-工具模板逆向--审计工具)；工具调用仍走 guard 判定。
+- **提交 0day 前必须过三道门**（漏洞详情 → 「准入」页录入，或直接调接口）：一份可复现的 PoC
+  （≥2 次连续复现）、≥5 条反例、≥3 次跨 ≥2 类信息源的撞车比对；未过门的 finding 导出报告
+  会被 409 拦下。规则见 [`docs/redev/08-0day-pipeline.md`](docs/redev/08-0day-pipeline.md)。
+- **结论从哪来可回溯**：Worker 发现可疑点先用 `add_candidate` 登记候选（位置 + 入口→sink 路径），
+  平台逐跳核对——在线域每跳必须是真实抓到的流量 id，离线域必须是授权目录内的源码位置（行号有效）——
+  再算可达性；之后 `report_finding` 带 `candidate_id` 转为结论，任务页「候选」Tab 看证据链。
+- **撞车比对可让平台代检**：平台真的请求 NVD 与 CISA KEV，命中条目落库并标注「平台代检」；
+  是否同一个漏洞仍由人复核并留下复核人/依据（未复核会阻断导出）。
+- **PoC 可让平台代跑**：填 `expect_status`（可选 `expect_body_contains`）后点「平台重放」，
+  平台经录制代理真实发包（仍受范围/语义/预算判定），按机器实测抬高复现次数并用真实流量 id 回填证据。
+
+#### malware-triage（样本分诊）
+
+批量钓鱼/勒索样本的第一小时：不执行样本，只做"是什么、什么家族、什么能力、IOC 清单"。
+
+```bash
+cp policy/malware-triage/deployment-context.example.yaml data/engagement.yaml
+```
+
+- **一律不执行样本**（`R13 execute_sample_at_all`）：需要动态行为请换 `binary-re` 并走沙箱审批。
+- 出网只允许情报回源；样本本体不得上传未声明的第三方服务（`R12`）。
+- 分诊工具（file/hash/strings/exiftool/olevba/capa/YARA/FLOSS/diec）默认可用；
+  `wine`/`qemu`/`gdb`/`strace` 默认禁用。
+- 预算更紧：情报查询 100 次/任务（批量分诊时每个样本都要省着查）。
+
+#### bounty-recon（在线侦察：只看不动）
+
+赏金/众测的日常是"先测绘、后打点"：子域、JS、接口、变化监控。侦察域把这段工作从
+`web-pentest` 里分出来，用更紧的读写比与更低速率。
+
+```bash
+cp policy/bounty-recon/deployment-context.example.yaml data/engagement.yaml
+# 填 program scope（domains 支持 *.example.com 通配）、授权窗口、报告通道
+```
+
+- **只看不动**：不申请测试账号，C/D/E 类（写）动作在语义层没有合法通道，直接拒；
+  预算里 `vuln_samples`、`send_actions` 都是 0。
+- **公开情报源只读**：`crt.sh` / `urlscan.io` / `otx.alienvault.com` 在 egress 白名单里，
+  只放行 GET/HEAD/OPTIONS（`R8_intel_read`）；向其 POST/写入直接拒（`R8_egress_write`）。
+- **更慢的读**：默认 4000 次/任务、3 rps、并发 2；扫描器（nuclei/nmap/masscan/zmap…）默认禁用。
+- **通配授权**：`*.example.com` 按 scope 规则匹配，归属不明仍按范围外、必要时全量停止。
+
+#### browser-pentest（浏览器 / 单页应用测试）
+
+浏览器工具不走 shell，CDP 还可能直连浏览器——不判就是一条绕过执行层的通道。浏览器出口
+单独判定：只读动作放行、写动作要测试账号、页面脚本只准只读取证写法、未知工具一律拒。
+
+```bash
+cp policy/browser-pentest/deployment-context.example.yaml data/engagement.yaml
+# 填登录态测试资产（app.example.com / api.example.com）与 2 个测试账号
+```
+
+- **动作三分类**：`take_snapshot`/`navigate_page` 等只读；`click`/`fill`/`submit` 等写动作；
+  `evaluate_script`/`browser_run_code` 是脚本。未知工具先拒，登记分类后再放行。
+- **脚本只读取证**：`console.log`/读 DOM 可以；出现 `fetch(`、`localStorage.setItem`、
+  `document.cookie=`、表单提交等写痕迹直接拒。
+- **写动作要账号**：没有 `test_accounts` 就拒（`R5_not_test_account`）；按钮文案命中
+  删除/注销/支付/提现这类红线也拒（中文文案靠补充词表兜底）。
+- **必须挂录制代理**：CDP 直连时页面请求绕开代理，L3 范围/预算/响应判定全部失效。
+  把浏览器代理指向 ARTEX 录制代理，否则只剩动作判定一层。
+- **边界**：WebSocket 帧级流量还抓不到（需 CDP shim），前端 0day 的"能点不能看"是已知缺口。
+
+#### MCP 工具模板（逆向 / 审计工具）
+
+**系统 → MCP → 工具模板** 里预置了 9 个常用服务器，点"使用"会预填命令与参数，保存前可改：
+
+| 类别 | 模板 | 说明 |
+|---|---|---|
+| 逆向 | radare2 MCP（MIT）、IDA MCP（idalib 无头）、IDA MCP（Hex-Rays 官方）、Ghidra MCP（无头）、ReVa | 只读反汇编/反编译、函数与 xref、结构体重命名；IDA 两个模板需商业授权（IDA 8.3+/9.4+） |
+| 浏览器 | Playwright MCP、Chrome DevTools MCP | 前端挖掘与网络/性能取证；两者都不是安全边界，工具调用仍走 guard 审批 |
+| 审计 | Semgrep MCP | 规则化 SAST、变体搜索 |
+| 情报 | VirusTotal MCP（托管 http） | 样本/域名/IP 情报；哈希会外发，客户内部样本先确认授权 |
+
+模板只做预填，**不替你决定命令**：这些工具自身在快速演进，每条模板都带安装方式与注意事项。
+工具接进来后仍受 L1 判定约束（内联解释器、敏感文件读取、目标越界等），不是绕开策略的旁路。
+
+### L2 出网收口（默认开启）
+
+只靠代理挡不住 `nmap`/裸 TCP。`docker compose up -d` **默认**就把容器出口收口到唯一 egress 代理
+（`internal` 网络无默认路由 + `egress` squid，代理变量默认指向它）：
+
+```bash
+docker compose up -d                       # 默认就收口，不需要叠 -f
+./deploy/egress-lockdown/verify.sh artex   # 四条验收：无默认路由 / 裸 TCP 被拦 / 经代理 200 / 宿主机 8787 可达
+```
+
+生产建议再给 egress 挂 `deploy/egress-lockdown/squid-allowlist.conf` 出站白名单；
+明确知道风险要放开直连时叠 `deploy/egress-lockdown/docker-compose.open-egress.yml`（opt-out）。
+裸机部署用 `netns-egress.sh`（netns + nftables default drop）。
+原理、验收、白名单与限制见 [`deploy/egress-lockdown/README.md`](deploy/egress-lockdown/README.md)。
+
+---
+
 ## 这是什么
 
 本仓库是开源项目 **ARTEX v0.3.15**（作者 [Autumn-27](https://github.com/AUTUMN-27)）的
@@ -51,7 +408,7 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 | 默认放行 | 无规则命中 → 放行；裁判失败 → allow | 启用策略后**默认拒绝**；判不清 → 挂起问询 |
 | 监听地址 | `:8787` 全网卡 | **`127.0.0.1:8787`**（compose 同样只绑回环） |
 | 登录爆破 | 无限制 | 同 IP 10 分钟失败 5 次 → 锁 15 分钟 |
-| 流量录制 | 可关闭（关掉即绕过一切代理层判定） | 启用策略后**强制开启且不可关闭**；无代理则拒绝启动 |
+| 流量录制 | 可关闭（关掉即绕过一切代理层判定） | 启用策略后**强制开启且不可关闭**；无代理则拒绝启动（离线域包除外） |
 | 响应内容 | 原样交给模型 | 命中源码/配置/密钥 → **截断，原文不进上下文** |
 | 审计 | 工具调用审计环 | 判定全量落 `policy_decisions`（hash chain），可校验完整性 |
 | 文档 | — | `docs/redev/`：滥用态势、代码地图、工具选型、策略引擎设计、决策记录 |
@@ -74,47 +431,35 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 
 ## 进展与计划
 
-> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-12-18（L2 出网收口默认化：compose 默认 internal + 唯一 egress，附 opt-out / 白名单 / 验收脚本）。
+> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-12-21（v0.4.0 发布；README 重写为「5 分钟开始 + 常见问题」；修 Docker Desktop 下默认 compose 端口不可达的问题——新增 portfwd 转发）。
 > 状态：✅ 已完成 · 🚧 进行中 · 📋 计划中
 
 ### 当前状态
 
-- **版本线**：Fork-0.3.0 已发布（5 平台二进制 + GHCR 多架构镜像）；`main` 持续迭代，发布按需打 tag。
+- **版本线**：**Fork-0.4.0 已发布**（5 平台二进制 + GHCR 多架构镜像，`latest` 即 v0.4.0）。
+- **开箱可用**：fresh clone → `cp .env.example .env` → `docker compose up -d` 四容器起栈（artex / postgres / egress / portfwd），
+  `curl 127.0.0.1:8787/api/health` 即刻 200；`verify.sh` 四条验收通过（2026-12-21 实测）。
+  Docker Desktop 下只挂 `internal` 网络的容器不发布宿主机端口 → 改由 `portfwd`（socat）转发
+  `127.0.0.1:8787/8788`；`ARTEX_ENGAGEMENT_FILE` / `ARTEX_SETUP_TOKEN` 进 compose env，
+  `data/.gitkeep` 随仓库存在（之前 fresh clone 没有 data 目录）。
 - **域包（6 个）**：`web-pentest`（在线测试）、`bounty-recon`（在线侦察，只看不动）、
   `browser-pentest`（浏览器/单页应用）、`binary-re`（离线逆向）、`source-audit`（源码审计）、
   `malware-triage`（样本分诊）。
 - **执行层**：L1 命令出口（含宿主机边界）、浏览器动作出口（只读/写/脚本三分类）、
-  L2 出网收口（**默认开启**：`docker-compose.yml` 里 artex/postgres 只挂 `internal` 网络、
-  唯一出口是 `egress` squid；`verify.sh` 一条命令验收"无默认路由/裸 TCP 被拦/经代理 200"）、
-  L3 请求/响应判定、预算与 Stop-All、哈希链判定审计；未配置 engagement 时保持上游行为。
-- **证据链**：三道准入门（PoC 可复现 ≥2 次 / 反例 ≥5 条 / 跨源撞车 ≥3 次且复核留痕）；
+  L2 出网收口（**默认开启**）、L3 请求/响应判定、预算与 Stop-All、哈希链判定审计；
+  未配置 engagement 时保持上游行为。
+- **证据链**：三道准入门（PoC 可复现 ≥2 次 / 反例 ≥5 条 / 跨源撞车 ≥3 次且复核留痕，未复核阻断）；
   候选与逐跳可达性工件（证据由平台核对，不采信自称）。
-- **可观测**：`GET /api/policy/budget` 返回按任务的预算余量（请求/样本/发送/PII…），
-  仪表盘与 `/system/policy` 有进度条；计数在内存，重启清零。
-- **首响应握手**：规范 9.1 从提示词变成交付前置条件——平台从任务模型输出里采集
-  `[RULES_LOADED v2.5]`（source=agent）；模型不复述时需操作员确认（source=operator，必须写依据）；
-  没有声明则报告/导出 409，`force=1&reason=` 留痕放行。任务启动时这条要求会写进种子文本，
-  模型不会被"平台有个隐藏要求"突袭。
-- **L3 响应替换端到端**：命中即停的响应在回到 agent 前就被换成平台说明（`X-ArtEx-Policy` 标明规则），
-  且替换发生在落库之前——流量索引里同样查不到原文。真实代理级用例同时守"干净响应原样通过"。
-- **越界连锁抑制**：内网/范围外主机一旦判过越界就记进抑制表（30 分钟 TTL，最多 1024 台），
-  后续请求与命令目标直接拒并指出首次原因（`R1_chain_suppressed`），不再反复 DNS/审计/烧 LLM；
-  归属不明（ambiguous）不进表——走挂起，客户补充授权后能解开。`/api/policy/status` 暴露最近 20 台。
-- **分类型细则（规范第六章）**：三条能从请求本身判定的硬边界（`policy/type_rules.go`，在线域生效）——
-  XSS 验证只准 `console.log`（`alert/prompt/confirm/document.cookie` 直接拒 `R6_xss_payload`）；
-  禁翻页拉全量（`limit>100`、`page>20`、`offset>1000` 拒 `R6_bulk_fetch`，取样 1~3 条放行）；
-  禁向真实用户联系方式发消息（`phone/mobile/email` 等参数只认 `test_accounts` 绑定值，
-  其余拒 `R6_contact_real_target`）。6.4/6.5/6.7 由命令白名单与 hostguard 近似，
-  6.8/6.9（资金/CSRF）仍靠语义分级 + R9 红线，见合规矩阵 §3。
-- **报告后清理**：规范 8.4 落地为可强制动作——`POST /api/policy/artifacts/purge` 先 `dry_run` 列清单，
-  再 `confirm:"PURGE"` 执行；只删授权目录里超过保留期的普通文件，拒绝平台工作目录，审计链留痕。
-  报告正文末尾会提醒"还欠一次清理"（GET 不产生删除副作用）。
-- **报告出厂检查**：域包声明的 `required_fields` 与一洞一报在报告/导出两条交付路径上强制
-  （有列字段查列，无列字段查报告正文关键词；`force=1&reason=` 可出草稿并记日志）。
-- **合规对账**：`docs/redev/11-compliance-matrix.md` 把规范条款逐条对照到验收用例，
-  由 docscheck 在 CI 里校验"文档说有用例"必须真的有；当前没有 ⬜ 缺口，
-  仍为 🟡 的三处（6.8/6.9 不可判定、3.x 计数器、5.x 样本、8.x 清理需显式 POST）写在矩阵 §3。
-- **前端**：`/system/policy` 规范执行操作台、仪表盘停止横幅与拦截统计/预算余量、漏洞详情「准入」页、
+- **可观测**：`GET /api/policy/budget` 返回按任务的预算余量（仪表盘与 `/system/policy` 有进度条，内存计数，重启清零）。
+- **首响应握手**：任务模型输出里采集 `[RULES_LOADED v2.5]`，没有声明则报告/导出 409，`force=1&reason=` 留痕放行。
+- **L3 响应替换端到端**：命中即停的响应在回到 agent 前就被换成平台说明，且替换发生在落库之前。
+- **越界连锁抑制**：范围外主机一旦判过越界记进抑制表（30 分钟 TTL），后续请求与命令直接拒。
+- **分类型细则（规范第六章）**：XSS 只准 `console.log`、禁翻页拉全量、禁向真实用户联系方式发消息
+  （`policy/type_rules.go`，在线域生效）。
+- **报告后清理**：`POST /api/policy/artifacts/purge`（先 `dry_run` 再 `confirm:"PURGE"`），审计链留痕。
+- **报告出厂检查**：`required_fields` 与一洞一报在报告/导出两条交付路径上强制。
+- **合规对账**：`docs/redev/11-compliance-matrix.md` 逐条对照规范条款到验收用例，由 docscheck 在 CI 校验。
+- **前端**：`/system/policy` 规范执行操作台、仪表盘停止横幅/拦截统计/预算余量、漏洞详情「准入」页、
   任务详情「候选」页。
 
 ### 里程碑
@@ -127,8 +472,8 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 | P1.6 | hold 生命周期（全量停止 → 操作员答复 → 恢复 → 任务暂停/续跑）、操作台 | ✅ |
 | P1.7 | `/api/auth/init` 一次性 setup token + 前端配合 | ✅ |
 | P2 | 离线域包：`binary_re`、`source_audit`、`malware_triage`；离线域只守宿主机边界 | ✅ |
-| P2.5 | 0day 流水线：候选 → 可达性 → 触发验证 → **三道准入门**（PoC 可复现 + ≥5 条反例 + ≥3 次跨源撞车比对） | ✅ 门与候选均落地（[08](docs/redev/08-0day-pipeline.md)） |
-| P3 | 在线域包：`web_pentest` ✅、`bounty_recon`（侦察，只看不动）✅、`browser_pentest` + CDP 浏览器动作判定 ✅（WebSocket 帧捕获仍缺） | ✅ |
+| P2.5 | 0day 流水线：候选 → 可达性 → 触发验证 → **三道准入门** | ✅ 门与候选均落地（[08](docs/redev/08-0day-pipeline.md)） |
+| P3 | 在线域包：`web_pentest` ✅、`bounty_recon` ✅、`browser_pentest` + CDP 浏览器动作判定 ✅（WebSocket 帧捕获仍缺） | ✅ |
 | P4 | 蓝队域包（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104） | 📋 |
 
 ### 下一步（按优先级）
@@ -136,224 +481,13 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 1. **CDP WebSocket 帧捕获**：现在的 `chrome-devtools-mcp` 没有帧级接口，需要小 CDP shim
    （`Network.webSocketFrameReceived`）才能把 WS 业务也纳入 L3。
 2. **P4 蓝队域包**（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104）。
-3. 规范 6.8/6.9（资金/CSRF）与 3.x 计数器、5.x 样本仍是声明式近似，
-   见 [`docs/redev/11-compliance-matrix.md`](docs/redev/11-compliance-matrix.md) §3。
-4. **发布**：下一个版本带上 `bounty-recon`、`browser-pentest`、候选工件与 L2 默认收口。
+3. 规范 6.8/6.9（资金/CSRF）与 3.x 计数器、5.x 样本仍是声明式近似，见 [`docs/redev/11-compliance-matrix.md`](docs/redev/11-compliance-matrix.md) §3。
+4. 安装体验继续打磨：首启引导（未配 LLM / 未启用策略时的页面提示）、Windows 原生支持说明。
 
 已落地的实现与"为什么这么定"记录在 [`docs/redev/05-decisions.md`](docs/redev/05-decisions.md)；
 设计细节见 [`docs/redev/04-policy-engine.md`](docs/redev/04-policy-engine.md)。
 
-## 快速开始
-
-### 1. 源码运行
-
-```bash
-git clone https://github.com/br0ny4/artex-redev.git
-cd artex-redev
-go build -o artex ./cmd/artex        # 需要 Go 1.26+
-./artex                              # 默认只监听 127.0.0.1:8787
-```
-
-需要 PostgreSQL（`ARTEX_PG_DSN` 或 `config.json`）；首次打开 `/setup` 设置管理员密码。
-
-启动日志会打印一行初始化口令，`/setup` 要求填入——没有它任何人都能在设密码前抢占实例
-（公网裸奔控制台最常见的失陷路径）。也可用 `ARTEX_SETUP_TOKEN` 固定。
-
-### 2. Docker Compose
-
-```bash
-cp .env.example .env                 # 填 POSTGRES_PASSWORD
-docker compose up -d                 # 镜像来自 ghcr.io/br0ny4/artex-redev
-```
-
-镜像按 tag 发布（`ghcr.io/br0ny4/artex-redev:v0.3.0`，`latest` 指向最新版本）；
-v0.2.0 / v0.3.0 均已实测可拉取（linux/amd64 + linux/arm64 多架构 manifest）。
-需要自己改工具链时用源码构建：
-
-```bash
-./build-image.sh                     # 内部走 Dockerfile.local，构建后启动
-```
-
-### 3. 启用规范执行层（在线测试必做）
-
-只填一个部署上下文文件，平台就会在三个出口强制判定：
-
-```bash
-cp policy/web-pentest/deployment-context.example.yaml policy/web-pentest/deployment-context.yaml
-# 填写：授权范围、测试账号、允许工具、报告出口、产物目录、授权时间窗
-export ARTEX_ENGAGEMENT_FILE=./policy/web-pentest/deployment-context.yaml
-./artex
-```
-
-启用后：
-
-| 出口 | 行为 |
-|---|---|
-| **L1** 命令/工具 | 扫描器未审批、内联解释器、RCE 只读白名单、敏感文件读取、命令目标越界 → 拦截 |
-| **L3** 请求 | 范围外 / 删除类 / 覆盖类 / 资金类 / 未标注测试账号 → **不发包**，回平台管控 403 |
-| **L3** 响应 | 源码、配置、密钥、超限响应 → 截断，原文不进模型上下文 |
-
-查看判定与证据链：`GET /api/policy/status`、`/api/policy/decisions`、`/api/policy/chain`。
-
-**需要人确认时全量停止**（规范 7.3）：范围归属不明 / 接口语义判不清 / 预算耗尽时，平台会挂起整个
-engagement，把问题原样转给操作员；未获明确答复前所有请求与命令都被挡下。挂起时平台还会**暂停正在运
-行的任务**（等待答复可能几小时，不暂停就是空烧 token），答复并恢复后自动续跑——只续跑因挂起被暂停的
-任务，操作员自己暂停的不动。
-
-页面入口：**系统 → 规范执行**（`/system/policy`），可直接答复挂起、看判定流水、校验审计链；
-总览页顶部会在全量停止时亮红，系统状态卡显示执行层状态与当前域包。
-
-```bash
-curl /api/policy/holds                        # 看当前挂起与问题
-curl -X POST /api/policy/holds/{id}/answer \
-     -d '{"answer":"已确认在授权范围内","resume":true}'   # 明确答复后才恢复
-```
-
-### 3.5 接入逆向 / 审计工具（MCP 工具模板）
-
-**系统 → MCP → 工具模板** 里预置了 9 个常用服务器，点"使用"会预填命令与参数，保存前可改：
-
-| 类别 | 模板 | 说明 |
-|---|---|---|
-| 逆向 | radare2 MCP（MIT）、IDA MCP（idalib 无头）、IDA MCP（Hex-Rays 官方）、Ghidra MCP（无头）、ReVa | 只读反汇编/反编译、函数与 xref、结构体重命名；IDA 两个模板需商业授权（IDA 8.3+/9.4+） |
-| 浏览器 | Playwright MCP、Chrome DevTools MCP | 前端挖掘（隐藏接口、鉴权绕过、客户端原型污染）与网络/性能取证；两者都不是安全边界，工具调用仍走 guard 审批 |
-| 审计 | Semgrep MCP | 规则化 SAST、变体搜索 |
-| 情报 | VirusTotal MCP（托管 http） | 样本/域名/IP 情报；哈希会外发，客户内部样本先确认授权 |
-
-模板只做预填，**不替你决定命令**：这些工具自身在快速演进（IDA 的 GUI 插件路径已被官方弃用、
-Ghidra/ReVa 的启动方式随版本变），每条模板都带安装方式与注意事项，接不通时按提示核对命令即可。
-工具接进来后仍受 L1 判定约束（内联解释器、敏感文件读取、目标越界等），不是绕开策略的旁路。
-
-### 3.6 离线分析：样本 / 固件 / 恶意代码（binary-re 域包）
-
-逆向与病毒分析不做 HTTP 测试，红线也不同（不能把样本送外网、不能在业务主机上跑样本），
-所以它是一套独立域包，而不是在线策略的参数微调：
-
-```bash
-cp policy/binary-re/deployment-context.example.yaml policy/binary-re/deployment-context.yaml
-# 填：产物目录、情报源（VT/MB/OTX）、沙箱声明、授权时间窗
-export ARTEX_ENGAGEMENT_FILE=./policy/binary-re/deployment-context.yaml
-./artex                                # 启动日志会打印 pack=binary-re
-```
-
-与在线域的差异：出网只允许情报回源（其余全禁）；`wine`/`qemu` 等能在宿主机跑样本的工具默认禁用；
-情报查询 200 次/任务、1 rps；送检（upload/submit/detonate）归 D 类需显式授权，未声明即拒绝。
-`GET /api/policy/status` 的 `pack` 字段与 `/system/policy` 页面会显示当前用的是哪套域策略。
-离线域包不需要录制代理即可启动（在线域没有代理直接拒绝启动）：录制默认关、可随时开，
-`GET /api/policy/status` 的 `traffic_capture_required` 会说明当前域包的要求。
-
-离线/本地域只守**宿主机边界**，不按在线作业边界高频拦截：
-
-- **始终拒绝**：`rm -rf /`、`dd of=/dev/sda`、`mkfs`、`shutdown`、`chmod -R 777 /`（含藏在
-  `python -c` 载荷里的同类动作）；直接执行 `scope.local_paths` 内的样本/被审计脚本；
-  读 `~/.ssh/id_rsa`、`/etc/shadow` 这类宿主机凭据。
-- **离线域放行**（`runtime.host_boundary`）：`python -c` 做一次性计算、样本里出现 `shadow`/`.env`
-  字样（敏感判定只认路径形态）、命令连 `127.0.0.1` 本地辅助服务。
-- 仍有边界在人工侧：经脚本/编码把产物外传，依赖 L2 出网白名单阻挡目的地。
-
-详见 [`docs/redev/07-domain-packs.md`](docs/redev/07-domain-packs.md) §2.2。
-
-### 3.7 源码审计与 0day 挖掘（source-audit 域包）
-
-审计客户源码时用独立域包，授权范围是**目录清单**而不是域名：
-
-```bash
-cp policy/source-audit/deployment-context.example.yaml policy/source-audit/deployment-context.yaml
-# 填：local_paths（只读副本目录）、产物目录、报告出口、授权时间窗
-export ARTEX_ENGAGEMENT_FILE=./policy/source-audit/deployment-context.yaml
-./artex                                # 启动日志会打印 pack=source-audit
-```
-
-- 默认**零出网**：审计工具（semgrep / Joern / ast-grep / rg / tree-sitter）本地跑，
-  只有报告通道可用；需要拉规则/查 CVE 要显式加白名单。
-- 被审计源码只读：原地改源码命中红线，补丁与 PoC 只能写进产物目录。
-- `ssh`/`scp`/`rsync`/`nc`/`curl`/`wget` 等外传类命令默认禁用；`git push` 归 D 类需显式授权。
-- 接 `semgrep mcp` / 本地 MCP 审计服务器见 3.5，工具调用仍走 guard 判定。
-- **提交 0day 前必须过三道门**（漏洞详情 → 「准入」页录入，或直接调接口）：一份可复现的 PoC
-  （≥2 次连续复现）、≥5 条反例、≥3 次跨 ≥2 类信息源的撞车比对；未过门的 finding 导出报告
-  会被 409 拦下。规则见 [08](docs/redev/08-0day-pipeline.md)。
-- **结论从哪来可回溯**：Worker 发现可疑点先用 `add_candidate` 登记候选（位置 + 入口→sink 的路径），
-  平台逐跳核对——在线域每跳必须是真实抓到的流量 id，离线域必须是授权目录清单内的源码位置（行号有效）——
-  再算可达性；核对不过只降级显示、不阻断。之后 `report_finding` 带 `candidate_id` 转为结论，
-  任务页「候选」Tab 能看到每条结论的证据链。
-- **撞车比对可以让平台代检（命中条目落库后仍需人工复核并留下复核人/依据，未复核会阻断导出）**：「准入」页可一次填最多 5 条查询，平台真的请求 NVD 与 CISA KEV，
-  把命中的公开条目（编号 + 标题 + 链接）落库并标注「平台代检」；是否同一个漏洞仍由人复核后勾选。
-  检索失败不会记成"没撞车"（查不动 ≠ 没重复）。
-- **PoC 可以让平台代跑**：「准入」页填入 `expect_status`（可选 `expect_body_contains`）后点「平台重放」，
-  平台会经录制代理真实发包——仍受范围/语义/预算判定，判不过的请求不会到达目标——并把复现次数按
-  机器实测抬高、用真实流量 id 回填证据。`command`/`file`/`sample` 涉及在宿主机执行代码，平台不代跑。
-
-### 3.8 样本分诊（malware-triage 域包）
-
-批量钓鱼/勒索样本的第一小时：不执行样本，只做"是什么、什么家族、什么能力、IOC 清单"。
-
-```bash
-cp policy/malware-triage/deployment-context.example.yaml policy/malware-triage/deployment-context.yaml
-export ARTEX_ENGAGEMENT_FILE=./policy/malware-triage/deployment-context.yaml
-./artex                                # 启动日志会打印 pack=malware-triage
-```
-
-- **一律不执行样本**（`R13 execute_sample_at_all`）：需要动态行为请换 `binary-re` 并走沙箱审批。
-- 出网只允许情报回源；样本本体不得上传未声明的第三方服务（`R12`）。
-- 分诊工具（file/hash/strings/exiftool/olevbа/capa/YARA/FLOSS/diec）默认可用；
-  `wine`/`qemu`/`gdb`/`strace` 默认禁用。
-- 预算更紧：情报查询 100 次/任务（批量分诊时每个样本都要省着查）。
-
-### 3.9 在线侦察：赏金项目只看不动（bounty-recon 域包）
-
-赏金/众测的日常是"先测绘、后打点"：子域、JS、接口、变化监控。侦察域把这段工作从
-`web-pentest` 里分出来，用更紧的读写比与更低的速率，避免"探一探"变成扫描。
-
-```bash
-cp policy/bounty-recon/deployment-context.example.yaml policy/bounty-recon/deployment-context.yaml
-# 填 program scope（domains 支持 *.example.com 通配）、授权窗口、报告通道
-export ARTEX_ENGAGEMENT_FILE=./policy/bounty-recon/deployment-context.yaml
-./artex                                # 启动日志会打印 pack=bounty-recon
-```
-
-- **只看不动**：不申请测试账号，C/D/E 类（写）动作在语义层没有合法通道，直接拒；
-  预算里 `vuln_samples`、`send_actions` 都是 0。
-- **公开情报源只读**：`crt.sh` / `urlscan.io` / `otx.alienvault.com` 在 egress 白名单里，
-  只放行 GET/HEAD/OPTIONS（判定规则 `R8_intel_read`）；向其 POST/写入直接拒（`R8_egress_write`）。
-- **更慢的读**：默认 4000 次/任务、3 rps、并发 2；扫描器（nuclei/nmap/masscan/zmap…）默认禁用。
-- **通配授权**：`*.example.com` 按 scope 规则匹配，归属不明仍按范围外、必要时全量停止。
-
-### 3.10 浏览器 / 单页应用测试（browser-pentest 域包）
-
-浏览器工具不走 shell，CDP 还可能直连浏览器——不判就是一条绕过执行层的通道。浏览器出口
-单独判定：只读动作放行、写动作要测试账号、页面脚本只准只读取证写法、未知工具一律拒。
-
-```bash
-cp policy/browser-pentest/deployment-context.example.yaml policy/browser-pentest/deployment-context.yaml
-# 填登录态测试资产（app.example.com / api.example.com）与 2 个测试账号
-export ARTEX_ENGAGEMENT_FILE=./policy/browser-pentest/deployment-context.yaml
-./artex                                # 启动日志会打印 pack=browser-pentest
-```
-
-- **动作三分类**：`take_snapshot`/`navigate_page` 等只读；`click`/`fill`/`submit` 等写动作；
-  `evaluate_script`/`browser_run_code` 是脚本。未知工具先拒，登记分类后再放行。
-- **脚本只读取证**：`console.log`/读 DOM 可以；出现 `fetch(`、`localStorage.setItem`、
-  `document.cookie=`、表单提交等写痕迹直接拒。
-- **写动作要账号**：没有 `test_accounts` 就拒（`R5_not_test_account`）；按钮文案命中
-  删除/注销/支付/提现这类红线也拒（中文文案靠补充词表兜底）。
-- **必须挂录制代理**：CDP 直连时页面请求绕开代理，L3 范围/预算/响应判定全部失效。
-  把浏览器代理指向 ARTEX 录制代理，否则只剩动作判定一层。
-- **边界**：WebSocket 帧级流量还抓不到（需 CDP shim），前端 0day 的"能点不能看"是已知缺口。
-
-### 4. 锁定出网（L2，默认开启）
-
-只靠代理挡不住 `nmap`/裸 TCP。从 v0.4 起 `docker compose up -d` **默认**就把容器出口
-收口到唯一 egress 代理（`internal` 网络无默认路由 + `egress` squid，代理变量默认指向它）：
-
-```bash
-docker compose up -d                       # 默认就收口，不需要叠 -f
-./deploy/egress-lockdown/verify.sh artex   # 三条验收：无默认路由 / 裸 TCP 被拦 / 经代理 200
-```
-
-生产建议再给 egress 挂 `deploy/egress-lockdown/squid-allowlist.conf` 出站白名单；
-明确知道风险要放开直连时叠 `deploy/egress-lockdown/docker-compose.open-egress.yml`（opt-out）。
-裸机部署用 `netns-egress.sh`（netns + nftables default drop）。
-原理、验收、白名单与限制见 [`deploy/egress-lockdown/README.md`](deploy/egress-lockdown/README.md)。
+---
 
 ## 目录结构
 
@@ -376,6 +510,7 @@ web/         Next.js 前端
 deploy/      部署补充（egress-lockdown = L2 出网强制：默认 compose 收口 + 验收脚本/白名单/netns 脚本）
 docs/redev/  设计与决策文档（必读）
 skills/      内置 skill
+data/        运行时数据（挂载到容器 /app/data；engagement.yaml、产物、密钥都在这里）
 ```
 
 ## 合规与边界
@@ -395,6 +530,7 @@ skills/      内置 skill
 - 提交规范：`type(scope): summary`（feat/fix/refactor/docs/test/chore/security）。
 - 每个安全相关改动**必须带回归测试**；策略层改动还要补合规矩阵用例。
 - **每次提交都要更新 README「进展与计划」**（当前状态 / 里程碑 / 下一步），保证文档不是过时叙事。
+- 改 README 里的命令/路径后，请在 fresh clone 上照做一遍（本次 v0.4.0 的快速开始就是这么验的）。
 - 提交前跑：`go build ./... && go vet ./... && go test ./...`（需要 PostgreSQL；CI 的串行策略与
   已知 flake 清单见 [`docs/redev/06-ci.md`](docs/redev/06-ci.md)）。
 - 安全问题请走私密渠道（见 [`SECURITY.md`](SECURITY.md)），不要公开提 issue。

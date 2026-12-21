@@ -1,5 +1,6 @@
 # backend
-/data/
+/data/*
+!/data/.gitkeep
 *.db
 *.db-wal
 *.db-shm

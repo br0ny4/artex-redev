@@ -2,7 +2,7 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [Fork-0.4.0] - 2026-12-21
 
 ### 新增
 
@@ -189,6 +189,30 @@
   `binary-re` 并走沙箱审批），样本上传仍需显式授权（`R12`）；工具面向分诊
   （file/hash/strings/exiftool/olevba/capa/YARA/FLOSS/diec），`wine`/`qemu`/`gdb`/`strace`
   默认禁用；情报查询预算收紧到 100 次/任务。README 新增「3.8 样本分诊」。
+
+### 修复（v0.4.0 · 开箱可用）
+
+- **Docker Desktop 下默认 compose 端口不可达**：只挂 `internal: true` 网络的容器发布不了宿主机端口
+  （实测 Docker Desktop 29.9.3：`HostConfig.PortBindings` 有、`NetworkSettings.Ports` 空、
+  `docker ps` 只显示 `8787/tcp`）。新增 `portfwd` 服务（`alpine/socat`，同时挂 `internal` 与新的
+  `edge` 网络）把 `127.0.0.1:8787/8788` 转发进 `artex`；artex 不再自己 `ports:`。
+  `verify.sh` 增加第 4 条验收（宿主机 `/api/health` 必须 200）。compose 结构测试同步断言
+  （artex 无 ports、portfwd 端口/网络、edge 非 internal）。
+- **Docker 用户照 README 设了也不生效**：compose 的 artex env 补 `ARTEX_ENGAGEMENT_FILE` 与
+  `ARTEX_SETUP_TOKEN` 透传；`.env.example` 补这两项（附 `data/engagement.yaml` 容器内路径说明）
+  与镜像覆盖 `ARTEX_IMAGE/ARTEX_EGRESS_IMAGE/ARTEX_PORTFWD_IMAGE`。
+- **fresh clone 缺 `data/` 目录**：compose 绑定 `./data`，但 `.gitignore` 把整个 `/data/` 忽略了。
+  改为 `/data/*` + `!/data/.gitkeep`，仓库里带上 `data/.gitkeep`（新增 `TestEnvExampleDocumentsKinds`
+  钉住 `.env.example` 必含键与 `data/` 目录存在）。
+
+### 文档（v0.4.0）
+
+- **README 重写**：最前面是「5 分钟开始」——你需要什么 → Docker A1–A6（起栈/初始化口令/配 LLM/建任务/
+  启用规范执行层/验收 L2）→ 源码路线 B（`./build.sh` 一键内嵌前端；说明 `go build` 默认不带 UI）→
+  「卡住了？常见问题」18 条 → 「该用哪个域包」选择表 → 域包详解与执行层说明。
+  把散落的细节（登录用户名固定 `ARTEX`、初始化口令在 `docker compose logs`、LLM 要「设为激活」、
+  engagement 的 Docker 容器内路径、示例时间窗过期会 `R0_out_of_window`、`reset-password.sh -m docker`）
+  都摆到对应步骤与 FAQ 里；README 的「进展与计划」同步更新。
 
 ## [Fork-0.3.0] - 2026-11-19
 

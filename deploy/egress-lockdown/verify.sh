@@ -63,6 +63,14 @@ else
   bad "经 egress 代理失败：$out"
 fi
 
+echo "== 4) 宿主机入口：http://127.0.0.1:8787/api/health 应 200 =="
+code="$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/health || true)"
+if [ "$code" = "200" ]; then
+  pass "宿主机 127.0.0.1:8787 可达（portfwd 转发生效）"
+else
+  bad "宿主机 127.0.0.1:8787/api/health 返回 ${code:-无响应}：docker compose ps 看 portfwd 是否在跑；Docker Desktop 下只挂 internal 网络的容器发布不了端口，默认 compose 靠 portfwd 转发"
+fi
+
 if [ "$fail" -ne 0 ]; then
   echo "L2 出网收口验收失败" >&2
   exit 1

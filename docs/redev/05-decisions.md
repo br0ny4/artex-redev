@@ -374,6 +374,29 @@
 - **复盘条件**：默认 compose 起不来（egress 镜像拉不到 / 网络冲突）→ 先查 `ARTEX_EGRESS_IMAGE`；
   若部署普遍选择 opt-out → 说明默认值太重，改成安装向导里强制选择而不是默认开。
 
+## D23 · Docker Desktop 端口走 portfwd 转发；README 按「fresh clone 实跑」重写（2026-12-21）
+
+- **决定**：默认 compose 里 artex 不再自己 `ports:`；新增 `portfwd`（`alpine/socat`，同挂 `internal`
+  与新的非 internal `edge` 网络）把 `127.0.0.1:8787/8788` 转给 `artex:8787/8788`。compose 透传
+  `ARTEX_ENGAGEMENT_FILE` 与 `ARTEX_SETUP_TOKEN`；`.env.example` 补这两项；仓库放 `data/.gitkeep`；
+  `verify.sh` 加第 4 条"宿主机 `/api/health` 200"。README 重写为「5 分钟开始（Docker A1–A6 / 源码 B）+
+  常见问题 + 域包选择表」，其余章节后移。
+- **理由**：2026-12-21 用户 clone 后按 README 起栈，浏览器打不开 127.0.0.1:8787。现场：Docker Desktop
+  29.9.3、`docker compose up -d` 四个容器都 Up，但 artex 只显示 `8787/tcp`，`docker inspect` 里
+  `HostConfig.PortBindings` 有记录而 `NetworkSettings.Ports` 是空数组 → **只挂 `internal: true` 网络的
+  容器不会发布宿主机端口**（用 `nginx:alpine` 单独复现过）。`portfwd` 走一个非 internal 的 `edge`
+  网络发布端口，只做两个固定目标的 TCP 转发，不做判定，不是通用代理；单条 `socat` 监听两端口需
+  `entrypoint: ["/bin/sh","-c"]`（alpine/socat 的 ENTRYPOINT 是 `socat`）。另：README 之前缺
+  Docker 路线的初始化口令/LLM/登录用户名/容器内路径/示例时间窗过期等关键步骤，且源码路线
+  `go build` 不带前端；`latest` 镜像还是 v0.3.0（缺 bounty-recon 等）→ 同批发 v0.4.0。
+- **代价**：多一个容器（需拉 `alpine/socat`，可用 `ARTEX_PORTFWD_IMAGE` 换源）；宿主机 8787 由
+  portfwd 而不是 artex 持有；`edge` 网络给 portfwd 一个出网路径（portfwd 无 shell 命令注入面，只转发）。
+  文档快速开始与代码/镜像版本需每次发布保持同步，否则又会"README 说有的镜像里没有"。
+- **复盘条件**：Linux 上如果用户希望 artex 直接 `ports:`（少一个容器），可加 compose override 文件
+  `docker-compose.direct-ports.yml`；若 Docker Desktop 修复了 internal 网络端口发布，可回到直接发布并
+  保留 portfwd 作为备选。下次改 README 先用 fresh clone + `docker compose up -d` 实跑一遍再提交。
+
+
 ---
 
 # 下一步（自主执行顺序）
@@ -382,4 +405,4 @@
    （`Network.webSocketFrameReceived`）才能把 WS 业务也纳入 L3。
 2. **P4 蓝队域包**（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104）。
 3. 规范 6.8/6.9（资金/CSRF）与 3.x 计数器、5.x 样本仍是声明式近似（见 11 §3）。
-4. **发布**：下一个版本带上 `bounty-recon`、`browser-pentest`、候选工件与 L2 默认收口。
+4. 首启引导：未配 LLM / 未启用策略时在页面上直接提示（现在只在日志里），减少"任务不跑"的困惑。

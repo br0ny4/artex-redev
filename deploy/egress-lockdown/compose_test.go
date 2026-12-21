@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -20,6 +21,7 @@ type composeService struct {
 	Image       string            `yaml:"image"`
 	Networks    []string          `yaml:"networks"`
 	Environment map[string]string `yaml:"environment"`
+	Ports       []string          `yaml:"ports"`
 }
 
 type composeFile struct {
@@ -117,6 +119,57 @@ func TestDefaultComposeIsLockedDown(t *testing.T) {
 		if _, ok := c.Networks["egress"]; !ok {
 			t.Errorf("%s: 缺少 networks.egress", name)
 		}
+
+		// 宿主机入口：Docker Desktop 不会给只挂 internal 网络的容器发布端口（2026-12-21 实测
+		// 29.9.3：HostConfig 有 PortBindings，NetworkSettings.Ports 为空，127.0.0.1:8787 连不上）。
+		// 所以 artex 本体不再直接 ports，统一由 portfwd（socat）在 internal + edge 上转发。
+		if len(artex.Ports) != 0 {
+			t.Errorf("%s: artex 不应直接 ports（Docker Desktop 上不生效，且会和 portfwd 抢端口）：%v", name, artex.Ports)
+		}
+		pf, ok := c.Services["portfwd"]
+		if !ok {
+			t.Fatalf("%s: 缺少 portfwd（宿主机 8787/8788 → artex 的 TCP 转发器）", name)
+		}
+		if pf.Image == "" {
+			t.Errorf("%s: portfwd 没有 image", name)
+		}
+		if !equal(sorted(pf.Networks), []string{"edge", "internal"}) {
+			t.Errorf("%s: portfwd.networks = %v，应同时挂 internal 与 edge（edge 才能发布端口）", name, pf.Networks)
+		}
+		if !equal(sorted(pf.Ports), []string{"127.0.0.1:8787:8787", "127.0.0.1:8788:8788"}) {
+			t.Errorf("%s: portfwd.ports = %v，应只绑回环的 8787/8788", name, pf.Ports)
+		}
+		if edge, ok := c.Networks["edge"]; !ok || edge.Internal {
+			t.Errorf("%s: 缺少非 internal 的 edge 网络（portfwd 发布端口用）", name)
+		}
+		// 规范执行层的 Docker 启用路径：.env 里设 ARTEX_ENGAGEMENT_FILE=/app/data/...
+		// compose 必须把这个环境变量传进容器，否则"照 README 设了也不生效"。
+		if _, ok := artex.Environment["ARTEX_ENGAGEMENT_FILE"]; !ok {
+			t.Errorf("%s: artex.environment 缺少 ARTEX_ENGAGEMENT_FILE（.env 里设了传不进去）", name)
+		}
+		if _, ok := artex.Environment["ARTEX_SETUP_TOKEN"]; !ok {
+			t.Errorf("%s: artex.environment 缺少 ARTEX_SETUP_TOKEN", name)
+		}
+	}
+}
+
+// TestEnvExampleDocumentsKinds 钉住 .env.example 里"照抄就能用"的几个键：少一个，新用户就卡在
+// POSTGRES_PASSWORD required / 初始化口令找不到 / 规范执行层开不了。data/ 也必须随仓库存在
+// （compose 把它 bind 到 /app/data；之前 .gitignore 把整个 data 忽略掉，fresh clone 没有这个目录）。
+func TestEnvExampleDocumentsKinds(t *testing.T) {
+	root := repoRoot(t)
+	b, err := os.ReadFile(filepath.Join(root, ".env.example"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := string(b)
+	for _, key := range []string{"POSTGRES_PASSWORD=", "ARTEX_ENGAGEMENT_FILE=", "ARTEX_SETUP_TOKEN="} {
+		if !strings.Contains(env, key) {
+			t.Errorf(".env.example 缺少 %s", key)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "data")); err != nil {
+		t.Errorf("仓库里应有 data/ 目录（compose 绑定挂载 ./data）：%v", err)
 	}
 }
 
