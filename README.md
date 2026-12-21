@@ -43,6 +43,9 @@ cp .env.example .env      # 打开 .env，把 POSTGRES_PASSWORD=change-me-please
 docker compose up -d      # 首次会拉 4 个镜像（artex / postgres / egress / portfwd），等 20–60 秒
 ```
 
+> `.env.example` 里 `ARTEX_TAG` 已钉在本次发布（`v0.4.0`），所以新 clone 不会捡到本机残留的旧 `latest` 缓存；
+> 以后升级把 `ARTEX_TAG` 改成新版本（或 `latest`）再 `docker compose pull && docker compose up -d`。
+
 确认起来了：
 
 ```bash
@@ -51,6 +54,9 @@ curl -s http://127.0.0.1:8787/api/health
 # {"ok":true,"service":"artex","version":"0.4.0"}
 ```
 
+> 之前装过旧版、或 `curl` 回来 `"version":"0.3.0"` / 页面上没有新功能？`docker compose up -d` 只在本地**没有**镜像时才拉；
+> `latest` 缓存旧了要先 `docker compose pull && docker compose up -d`（或 `.env` 里固定 `ARTEX_TAG=v0.4.0`）。
+>
 > 为什么有 4 个容器：`postgres` 是数据库；`egress` 是唯一出网口（squid，默认就收口，见 [L2 出网收口](#l2-出网收口默认开启)）；
 > `portfwd` 只负责把宿主机 `127.0.0.1:8787/8788` 转发进 `artex`。Docker Desktop 下，只挂 `internal`
 > 网络的容器发布不了端口，所以 artex 不自己发布端口，统一走 portfwd——这是默认拓扑的一部分，不需要你动手。
@@ -161,7 +167,7 @@ export ARTEX_ENGAGEMENT_FILE=./policy/web-pentest/deployment-context.yaml
 | `docker compose up` 报 `required variable POSTGRES_PASSWORD is missing` | 没 `cp .env.example .env`，或没改里面的 `POSTGRES_PASSWORD`（唯一必填项） |
 | `127.0.0.1:8787` 打不开 | 先 `docker compose ps` 看 4 个容器是否都 Up（首启等 20–60 秒）；`curl -s http://127.0.0.1:8787/api/health` 应为 200；不行看 `docker compose logs artex`。端口只绑回环，远程访问要改 `portfwd.ports` 的绑定 |
 | 日志 `[policy] 未配置 ARTEX_ENGAGEMENT_FILE` | `.env` 里没加 `ARTEX_ENGAGEMENT_FILE=`，或文件不在 `./data/engagement.yaml`；Docker 必须写容器内路径 `/app/data/engagement.yaml` |
-| 日志 `[policy] 未启用：…未知域包` | 镜像不是最新（v0.3.0 没有 bounty-recon 等新域包）：`docker compose pull && docker compose up -d`，或 `.env` 里设 `ARTEX_TAG=v0.4.0` |
+| `/api/health` 版本是 0.3.0 / 日志 `[policy] 未启用：…未知域包` | 镜像不是最新（本机 `latest` 缓存旧了；v0.3.0 没有 bounty-recon 等新域包）：`docker compose pull && docker compose up -d`，或 `.env` 里设 `ARTEX_TAG=v0.4.0` |
 | 页面显示「前端未内嵌到此二进制」 | 你是源码 `go build` 的，没带 `-tags embedui` 或没先构建前端；用 `./build.sh`（路线 B）或 Docker |
 | 不知道初始化口令 / 填口令 403 | `docker compose logs artex \| grep 初始化口令`；或 `.env` 里设 `ARTEX_SETUP_TOKEN=` 后 `docker compose up -d` |
 | 登录报「用户名或密码错误」 | 用户名固定大写的 `ARTEX`；忘了密码 → `./reset-password.sh -m docker` |
