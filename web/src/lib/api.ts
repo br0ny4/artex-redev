@@ -62,6 +62,7 @@ import type {
   JudgeConfig,
   JudgeUsage,
   LLMPoolStatus,
+  LLMPreset,
   LLMProfile,
   LLMRecordDetail,
   LLMRecordItem,
@@ -1029,6 +1030,8 @@ export const api = {
       streaming,
       session_header_key,
     }),
+  // 服务商预设（DeepSeek 三种协议入口等）：只做「新建配置」表单的预填。
+  llmPresets: () => get<{ presets: LLMPreset[] }>("/llm/presets").then((r) => arr(r.presets)),
   llmProfiles: () => get<{ profiles: LLMProfile[] }>("/llm/profiles").then((r) => arr(r.profiles)),
   saveLLMProfile: (p: {
     id?: number; // omit/0 = create; set = update that profile

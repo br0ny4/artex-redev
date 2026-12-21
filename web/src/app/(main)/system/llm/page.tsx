@@ -27,7 +27,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
-import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride } from "@/lib/types";
+import type { LLMPoolMember, LLMPoolStatus, LLMPreset, LLMProfile, LLMRetryOverride } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import { ProfileRetryFields, RetryPolicyPanel, ZERO_OVERRIDE } from "./_components/retry";
@@ -334,6 +334,9 @@ function ProfileSheet({
   const [models, setModels] = React.useState<string[]>([]);
   const [loadingModels, setLoadingModels] = React.useState(false);
   const [modelsOpen, setModelsOpen] = React.useState(false);
+  // 服务商预设：只在「新建」时展示，点了只是预填表单（仍可改任何字段），不落库。
+  const [presets, setPresets] = React.useState<LLMPreset[]>([]);
+  const [presetKey, setPresetKey] = React.useState<string | null>(null);
 
   // 每次打开时从传入的 profile 灌一遍表单（新建则重置为默认值）。抽屉关掉再打开
   // 就是一次干净的开始，不会留下上一个配置的残影。
@@ -360,9 +363,46 @@ function ProfileSheet({
     setKeyHint(profile?.api_key_hint ?? "");
     setModels([]);
     setModelsOpen(false);
+    setPresetKey(null);
   }, [open, profile]);
 
+  // 预设列表只拉一次（页面级数据，不在每次打开抽屉时重复请求）；失败就静默不显示，
+  // 用户仍可手填——预设是便利，不是必经之路。
+  React.useEffect(() => {
+    if (!open || presets.length > 0) return;
+    let alive = true;
+    void api
+      .llmPresets()
+      .then((list) => {
+        if (alive) setPresets(list);
+      })
+      .catch(() => {
+        // 预设拉不到就不显示入口，用户仍可手填；不打扰。
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, presets.length]);
+
   const profileId = profile ? Number(profile.id) : undefined;
+
+  const activePreset = presets.find((p) => p.key === presetKey) ?? null;
+
+  // 套用预设 = 把该服务商的协议入口、地址、模型、思考参数一次填好。
+  // 只改这几项：名称在新建且还没起名（或仍是别的预设的默认名）时跟成预设名；
+  // 其余字段（限速、代理、API Key…）保持用户已填的值，不清空。
+  function applyPreset(p: LLMPreset) {
+    setFormat(p.format);
+    setBaseUrl(p.base_url);
+    setModel(p.model);
+    setCw(String(p.context_window_k ?? 0));
+    setThinkingType(fromStore(p.thinking_type));
+    setEffort(fromStore(p.reasoning_effort));
+    setPresetKey(p.key);
+    setModels([]);
+    setModelsOpen(false);
+    if (!name.trim() || presets.some((x) => x.name === name.trim())) setName(p.name);
+  }
 
   async function loadModels() {
     if (loadingModels) return;
@@ -480,6 +520,57 @@ function ProfileSheet({
         </SheetHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
+          {isNew && presets.length > 0 && (
+            <div className="flex flex-col gap-2 rounded-md border border-dashed p-3">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <span className="font-medium text-sm">从服务商预设开始</span>
+                <span className="text-muted-foreground text-xs">
+                  一键填好格式 / 地址 / 模型 / 思考参数，之后仍可改任何字段
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {presets.map((p) => (
+                  <Button
+                    key={p.key}
+                    type="button"
+                    size="sm"
+                    variant={presetKey === p.key ? "default" : "outline"}
+                    aria-pressed={presetKey === p.key}
+                    onClick={() => applyPreset(p)}
+                  >
+                    {p.name}
+                  </Button>
+                ))}
+              </div>
+              {activePreset && (
+                <div className="flex flex-col gap-1.5 rounded-md bg-muted/40 p-2.5 text-xs">
+                  <p className="text-muted-foreground leading-relaxed">{activePreset.note}</p>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {activePreset.key_url && (
+                      <a
+                        href={activePreset.key_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-medium underline underline-offset-2"
+                      >
+                        申请 API Key ↗
+                      </a>
+                    )}
+                    {activePreset.doc_url && (
+                      <a
+                        href={activePreset.doc_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-medium underline underline-offset-2"
+                      >
+                        官方文档 ↗
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
               <Label htmlFor="p-name">名称</Label>
@@ -550,6 +641,25 @@ function ProfileSheet({
                 )}
               </Popover>
             </div>
+            {activePreset?.models && activePreset.models.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-muted-foreground text-xs">该预设的模型：</span>
+                {activePreset.models.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    aria-pressed={model === m}
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 font-mono text-xs transition-colors",
+                      model === m ? "border-foreground/50 bg-accent" : "text-muted-foreground hover:bg-accent",
+                    )}
+                    onClick={() => setModel(m)}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="grid gap-2">

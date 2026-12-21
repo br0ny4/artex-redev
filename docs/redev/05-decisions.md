@@ -397,6 +397,25 @@
   保留 portfwd 作为备选。下次改 README 先用 fresh clone + `docker compose up -d` 实跑一遍再提交。
 
 
+## D24 · LLM 预设只做「新建表单的预填」，DeepSeek 三条协议入口都列（2026-12-21）
+
+- **决定**：新增 `GET /api/llm/presets`（`server/llm_presets.go`），返回 DeepSeek 的 Anthropic 兼容 /
+  OpenAI 兼容 / Responses API 三条预设（格式、Base URL、默认模型、可选模型 chips、上下文 1000K、思考参数、
+  note、Key 申请与官方文档链接）。「系统 → LLM → 新建」顶部按钮组点一下填表；**只改那六个字段**
+  （名称仅在新建且未起名/仍是预设默认名时跟随），不清空用户已填的限速/代理/Key；只在**新建**时显示，
+  不提供「对已有配置套用预设」；预设不落库，保存仍走 `POST /api/llm/profiles`。
+- **理由**：同一服务商在 ARTEX 里有三种协议入口，Base URL 的拼路径规则、思考参数键名完全不同
+  （anthropic → `thinking.type` + `output_config.effort`；openai → `thinking.type` + `reasoning_effort`；
+  responses → 只有 `reasoning.effort`），填错不是 404 就是静默降级。用户 2026-12-21 明确要求
+  「llm 预设添加 deepseek api 的适配」。三条都列是因为：Anthropic 入口是唯一支持 DeepSeek 服务端联网搜索的
+  （`server/manager.go` 的 `deepSeekSearchCreds` 直接复用激活配置），OpenAI 入口兼容面广，Responses 入口
+  给走 Responses 协议的网关；不替用户选，只在 note 里写清取舍。
+- **代价**：DeepSeek 官方改模型名/端点时预设会过时（note 与 `models` 只是提示，可手改；单测只锁 base_url
+  与字段契约，不联网验证模型是否存在）；未给 Anthropic / OpenAI 其它厂商加预设（先只做用户点名的 DeepSeek）；
+  web mock 模式没有该路由（拉不到就不显示入口）。
+- **复盘条件**：用户反映预设填出来跑不通 → 先查 `docs/redev/12-llm-presets.md` 的映射表是否落后于
+  norma 的 llm 包；若更多厂商被点名，把 `llmPresets()` 数据化（同一结构加条目）即可，界面不用动。
+
 ---
 
 # 下一步（自主执行顺序）

@@ -2,6 +2,23 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Unreleased]
+
+### 新增
+
+- **LLM 服务商预设（DeepSeek 适配）**：`GET /api/llm/presets` 返回三条 DeepSeek 预设——Anthropic 兼容
+  （`https://api.deepseek.com/anthropic`）、OpenAI 兼容（`https://api.deepseek.com/v1`）、Responses API
+  （`https://api.deepseek.com`），含默认模型 `deepseek-flash` / `deepseek-v4-pro` 提示、上下文 1000K、
+  按协议填好的思考参数（`thinking_type` / `reasoning_effort`）与说明（哪条支持服务端联网搜索、怎么申请 Key）。
+  「系统 → LLM → 新建」顶部点一下即预填格式、Base URL、模型与思考参数，只需补 API Key；预设只预填、
+  不落库、不自动激活，保存仍走 `POST /api/llm/profiles`。设置页「DeepSeek 官方联网搜索」提示补了引导。
+  细节见 `docs/redev/12-llm-presets.md`。
+
+### 测试
+
+- `server/llm_presets_test.go`：预设字段完整、三条 Base URL 与协议拼路径规则一致、思考参数按格式匹配、
+  note 提到联网搜索；预设字段映射到保存请求的字段名对齐。
+
 ## [Fork-0.4.0] - 2026-12-21
 
 ### 新增

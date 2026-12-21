@@ -76,8 +76,18 @@ docker compose logs artex | grep 初始化口令
 
 #### A3. 配一个 LLM（不配的话任务不会跑）
 
-界面：**系统 → LLM → 新建** → 填「名称 / 格式（Anthropic 或 OpenAI）/ 模型 / Base URL / API Key」→ 保存 →
-**在卡片上点「设为激活」**（新建不会自动激活）。
+界面：**系统 → LLM → 新建**。表单顶部有服务商预设，**用 DeepSeek 就直接点**：
+
+| 预设 | 协议 | Base URL | 何时选 |
+|---|---|---|---|
+| **DeepSeek · Anthropic 兼容** | Anthropic | `https://api.deepseek.com/anthropic` | 推荐首选；**要用 DeepSeek 官方联网搜索就必须选它**（设置 → 联网搜索 → DeepSeek 官方） |
+| DeepSeek · OpenAI 兼容 | OpenAI | `https://api.deepseek.com/v1` | 兼容面广，但该端点不支持服务端联网搜索 |
+| DeepSeek · Responses API | OpenAI Responses | `https://api.deepseek.com` | 仅当你的网关/工具链走 Responses 协议时 |
+
+点预设会填好格式、Base URL、模型（`deepseek-flash`，可改 `deepseek-v4-pro`）与思考参数（`thinking=enabled`、
+`effort=high`），**你只需要补 API Key** → 「测试连接」→ 保存 → **在卡片上点「设为激活」**（新建不会自动激活）。
+预设只是预填，任何字段都能再改；细节见 [`docs/redev/12-llm-presets.md`](docs/redev/12-llm-presets.md)。
+不点预设也可以手填「名称 / 格式（Anthropic 或 OpenAI）/ 模型 / Base URL / API Key」。
 
 也可以写进 `.env`（选一种；改完 `docker compose up -d`）：
 
@@ -438,7 +448,7 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 
 ## 进展与计划
 
-> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-12-21（v0.4.0 发布；README 重写为「5 分钟开始 + 常见问题」；修 Docker Desktop 下默认 compose 端口不可达的问题——新增 portfwd 转发）。
+> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-12-21（LLM 配置加 DeepSeek 服务商预设：Anthropic / OpenAI / Responses 三种协议入口一键预填，含思考参数与模型提示，见 [12](docs/redev/12-llm-presets.md)；同日 v0.4.0 发布、README 重写为「5 分钟开始 + 常见问题」、修 Docker Desktop 下默认 compose 端口不可达——portfwd 转发）。
 > 状态：✅ 已完成 · 🚧 进行中 · 📋 计划中
 
 ### 当前状态
@@ -468,6 +478,9 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 - **合规对账**：`docs/redev/11-compliance-matrix.md` 逐条对照规范条款到验收用例，由 docscheck 在 CI 校验。
 - **前端**：`/system/policy` 规范执行操作台、仪表盘停止横幅/拦截统计/预算余量、漏洞详情「准入」页、
   任务详情「候选」页。
+- **LLM 预设**：新建模型配置时一键预填 DeepSeek 三种协议入口（`GET /api/llm/presets`；Anthropic 兼容那条
+  是唯一支持 DeepSeek 服务端联网搜索的；思考参数按协议的 `thinking.type` / `reasoning_effort` / `reasoning.effort`
+  分别填好）。预设只预填不落库，保存仍走原接口。
 
 ### 里程碑
 
@@ -515,7 +528,7 @@ db/          PostgreSQL（schema.sql 幂等迁移）
 server/      HTTP API / 任务引擎 / MCP 编排 / 通知 / 策略 API
 web/         Next.js 前端
 deploy/      部署补充（egress-lockdown = L2 出网强制：默认 compose 收口 + 验收脚本/白名单/netns 脚本）
-docs/redev/  设计与决策文档（必读）
+docs/redev/  设计与决策文档（必读；12 为 LLM 预设说明）
 skills/      内置 skill
 data/        运行时数据（挂载到容器 /app/data；engagement.yaml、产物、密钥都在这里）
 ```

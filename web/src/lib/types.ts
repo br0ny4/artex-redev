@@ -1058,6 +1058,25 @@ export interface LLMProfile {
   retry?: LLMRetryOverride;
 }
 
+// 服务商预设：新建模型配置时的预填模板（来自 GET /api/llm/presets）。
+// 只做提示与预填——点了之后表单里任何字段都还能改，保存仍走 POST /api/llm/profiles。
+export interface LLMPreset {
+  key: string;
+  vendor: string; // 例如 "deepseek"
+  name: string;
+  format: "anthropic" | "openai" | "openai-responses";
+  base_url: string;
+  model: string;
+  // 模型名提示列表（可直接点选）；不是白名单。
+  models?: string[];
+  context_window_k?: number;
+  thinking_type?: string;
+  reasoning_effort?: string;
+  note?: string;
+  key_url?: string;
+  doc_url?: string;
+}
+
 // ---- LLM 重试策略 ----
 // 一层重试的两个旋钮。两者都是「0 = 未配置」：
 //   attempts    0=用默认次数 | -1=关闭该层重试 | >0=重试次数
