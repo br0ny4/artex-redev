@@ -19,7 +19,8 @@ func TestLLMPresetsEndpoint(t *testing.T) {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	var body struct {
-		Presets []LLMPreset `json:"presets"`
+		Presets      []LLMPreset `json:"presets"`
+		ProxyDefault string      `json:"proxy_default"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode: %v", err)

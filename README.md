@@ -43,7 +43,7 @@ cp .env.example .env      # 打开 .env，把 POSTGRES_PASSWORD=change-me-please
 docker compose up -d      # 首次会拉 4 个镜像（artex / postgres / egress / portfwd），等 20–60 秒
 ```
 
-> `.env.example` 里 `ARTEX_TAG` 已钉在本次发布（`v0.5.0`），所以新 clone 不会捡到本机残留的旧 `latest` 缓存；
+> `.env.example` 里 `ARTEX_TAG` 已钉在本次发布（`v0.5.1`），所以新 clone 不会捡到本机残留的旧 `latest` 缓存；
 > 以后升级把 `ARTEX_TAG` 改成新版本（或 `latest`）再 `docker compose pull && docker compose up -d`。
 
 确认起来了：
@@ -55,7 +55,7 @@ curl -s http://127.0.0.1:8787/api/health
 ```
 
 > 之前装过旧版、或 `curl` 回来 `"version":"0.3.0"` / 页面上没有新功能？`docker compose up -d` 只在本地**没有**镜像时才拉；
-> `latest` 缓存旧了要先 `docker compose pull && docker compose up -d`（或 `.env` 里固定 `ARTEX_TAG=v0.5.0`）。
+> `latest` 缓存旧了要先 `docker compose pull && docker compose up -d`（或 `.env` 里固定 `ARTEX_TAG=v0.5.1`）。
 >
 > 为什么有 4 个容器：`postgres` 是数据库；`egress` 是唯一出网口（squid，默认就收口，见 [L2 出网收口](#l2-出网收口默认开启)）；
 > `portfwd` 只负责把宿主机 `127.0.0.1:8787/8788` 转发进 `artex`。Docker Desktop 下，只挂 `internal`
@@ -88,6 +88,13 @@ docker compose logs artex | grep 初始化口令
 `effort=high`），**你只需要补 API Key** → 「测试连接」→ 保存 → **在卡片上点「设为激活」**（新建不会自动激活）。
 预设只是预填，任何字段都能再改；细节见 [`docs/redev/12-llm-presets.md`](docs/redev/12-llm-presets.md)。
 不点预设也可以手填「名称 / 格式（Anthropic 或 OpenAI）/ 模型 / Base URL / API Key」。
+
+> **「代理」一栏留空 = 用部署默认出口，不是直连。** 默认 Docker 栈里 `artex` 只挂 `internal` 网络、
+> 没有直连外网（L2 出网收口），所以 LLM 请求必须经 `egress`。配置里的「代理」留空时服务端会自动使用
+> `ARTEX_LLM_PROXY`（默认 compose 里是 `http://egress:3128`），面板上也会直接把留空的含义写成
+> 「留空 = 用部署默认出口 …」——**点预设 + 填 API Key 就能连通**，不用手填代理。只有本机直跑（没有
+> `ARTEX_LLM_PROXY` 环境变量）时留空才是直连。要换别的出口就在「代理」里显式填。
+> 设置 → 联网搜索的「独立出口代理」同理：留空 → 同一个默认出口。
 
 也可以写进 `.env`（选一种；改完 `docker compose up -d`）：
 
@@ -178,11 +185,13 @@ export ARTEX_ENGAGEMENT_FILE=./policy/web-pentest/deployment-context.yaml
 | `docker compose up` 报 `Bind for 127.0.0.1:8787 failed: port is already allocated` | 8787 被别的栈/程序占着（`lsof -nP -iTCP:8787 -sTCP:LISTEN`）。停掉占用者或改 `portfwd.ports` 左半；**已冲突过再重试仍打不开** → `docker compose up -d --force-recreate portfwd`（首次失败时 portfwd 只挂上了 internal 网络，`up -d` 不会自动重建它） |
 | `127.0.0.1:8787` 打不开 | 先 `docker compose ps` 看 4 个容器是否都 Up（首启等 20–60 秒）；`curl -s http://127.0.0.1:8787/api/health` 应为 200；不行看 `docker compose logs artex`。端口只绑回环，远程访问要改 `portfwd.ports` 的绑定 |
 | 日志 `[policy] 未配置 ARTEX_ENGAGEMENT_FILE` | `.env` 里没加 `ARTEX_ENGAGEMENT_FILE=`，或文件不在 `./data/engagement.yaml`；Docker 必须写容器内路径 `/app/data/engagement.yaml` |
-| `/api/health` 版本是 0.3.0 / 日志 `[policy] 未启用：…未知域包` | 镜像不是最新（本机 `latest` 缓存旧了；v0.3.0 没有 bounty-recon 等新域包）：`docker compose pull && docker compose up -d`，或 `.env` 里设 `ARTEX_TAG=v0.5.0` |
+| `/api/health` 版本是 0.3.0 / 日志 `[policy] 未启用：…未知域包` | 镜像不是最新（本机 `latest` 缓存旧了；v0.3.0 没有 bounty-recon 等新域包）：`docker compose pull && docker compose up -d`，或 `.env` 里设 `ARTEX_TAG=v0.5.1` |
 | 页面显示「前端未内嵌到此二进制」 | 你是源码 `go build` 的，没带 `-tags embedui` 或没先构建前端；用 `./build.sh`（路线 B）或 Docker |
 | 不知道初始化口令 / 填口令 403 | `docker compose logs artex \| grep 初始化口令`；或 `.env` 里设 `ARTEX_SETUP_TOKEN=` 后 `docker compose up -d` |
 | 登录报「用户名或密码错误」 | 用户名固定大写的 `ARTEX`；忘了密码 → `./reset-password.sh -m docker` |
 | 任务不跑 / 日志 `no LLM provider configured` | 还没配 LLM：系统 → LLM → 新建 → **设为激活**（A3） |
+| 测试连接报 `连接失败: dial tcp: lookup api.deepseek.com on 127.0.0.11:53: server misbehaving` | 容器里直连外网失败（127.0.0.11 是 Docker 内嵌 DNS，没有上游可达）。默认 Docker 栈没有直连外网，LLM 必须经 `egress`：**v0.5.1 起「代理」留空会自动回落 `ARTEX_LLM_PROXY`（默认栈即 `http://egress:3128`）**，升级即可（`docker compose pull && docker compose up -d`）。v0.5.0 及更早：在 LLM 配置的「代理」里填 `http://egress:3128` → 保存 → 测试连接；或换直连环境先跑 `docker compose -f docker-compose.yml -f deploy/egress-lockdown/docker-compose.open-egress.yml up -d`（放弃出网收口） |
+| 联网搜索「测试搜索」失败 / DNS 解析失败 | 同上一行：搜索端点也要出网。v0.5.1 起「设置 → 联网搜索 → 独立出口代理」留空会自动用 `ARTEX_LLM_PROXY`；更早版本手填 `http://egress:3128`。DeepSeek 官方联网搜索不经本机代理，由其服务端执行 |
 | 每个请求都 `R0_out_of_window` | `data/engagement.yaml` 的 `window` 没改（模板是 2026-11 的示例时间） |
 | 一直挂起 `SCOPE_UNCERTAIN` | 目标不在 `scope.domains` 或 DNS 解析失败。去 **系统 → 规范执行** 看挂起问题并答复；在授权范围内就补进 scope 再 `docker compose up -d` |
 | 导出 409（0day 准入） | 三道门没补齐：PoC ≥2 次复现 + ≥5 条反例 + ≥3 次跨源撞车（平台代检记录要有人复核）。到漏洞详情 →「准入」页录入；要出草稿用 `force=1&reason=…` |
@@ -448,12 +457,12 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 
 ## 进展与计划
 
-> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-12-21（LLM 配置加 DeepSeek 服务商预设：Anthropic / OpenAI / Responses 三种协议入口一键预填，含思考参数与模型提示，见 [12](docs/redev/12-llm-presets.md)；同日 v0.4.0 发布、README 重写为「5 分钟开始 + 常见问题」、修 Docker Desktop 下默认 compose 端口不可达——portfwd 转发）。
+> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-12-21（v0.5.1 修复默认 Docker 栈下 LLM / 联网搜索的代理回落：配置里代理留空 → 用部署默认 `ARTEX_LLM_PROXY=http://egress:3128`，修 `lookup api.deepseek.com on 127.0.0.11:53: server misbehaving`；同日前一版 v0.5.0 加了 DeepSeek 服务商预设，见 [12](docs/redev/12-llm-presets.md)）。
 > 状态：✅ 已完成 · 🚧 进行中 · 📋 计划中
 
 ### 当前状态
 
-- **版本线**：**Fork-0.5.0 已发布**（5 平台二进制 + GHCR 多架构镜像，`latest` 即 v0.5.0；相对 v0.4.0 只多了 LLM 预设与两条 README 修复）。
+- **版本线**：**Fork-0.5.1 已发布**（5 平台二进制 + GHCR 多架构镜像，`latest` 即 v0.5.1；相对 v0.5.0 修了默认 Docker 栈里 LLM / 联网搜索的代理回落，相对 v0.4.0 多了 DeepSeek LLM 预设）。
 - **开箱可用**：fresh clone → `cp .env.example .env` → `docker compose up -d` 四容器起栈（artex / postgres / egress / portfwd），
   `curl 127.0.0.1:8787/api/health` 即刻 200；`verify.sh` 四条验收通过（2026-12-21 实测）。
   Docker Desktop 下只挂 `internal` 网络的容器不发布宿主机端口 → 改由 `portfwd`（socat）转发
@@ -481,6 +490,10 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 - **LLM 预设**：新建模型配置时一键预填 DeepSeek 三种协议入口（`GET /api/llm/presets`；Anthropic 兼容那条
   是唯一支持 DeepSeek 服务端联网搜索的；思考参数按协议的 `thinking.type` / `reasoning_effort` / `reasoning.effort`
   分别填好）。预设只预填不落库，保存仍走原接口。
+- **默认栈开箱连通（v0.5.1）**：UI 建的 LLM 配置与联网搜索的「代理」留空时自动回落 `ARTEX_LLM_PROXY`
+  （默认 compose 即 `http://egress:3128`）；此前留空=直连，在只挂 internal 网络的容器里必 DNS 失败
+  （`127.0.0.11:53 server misbehaving`）。显式填的代理仍然优先；本机直跑且没设该 env 时留空照旧直连。
+  面板会显示「留空 = 用部署默认出口 …」。根因与取舍见 05-decisions D25。
 
 ### 里程碑
 

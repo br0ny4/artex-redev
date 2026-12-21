@@ -2,6 +2,31 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Fork-0.5.1] - 2026-12-21
+
+### 修复
+
+- **默认 Docker 栈下，UI 新建的 LLM 配置连不上**（`连接失败: dial tcp: lookup api.deepseek.com on
+  127.0.0.11:53: server misbehaving`）：默认 compose 只给 `artex` `internal` 网络（无直连外网），
+  靠 `ARTEX_LLM_PROXY=http://egress:3128` 出网；但此前只有 `agent.FromEnv()` 路径读它，DB profile 的
+  「代理」留空被当成直连 → 容器内 DNS 无上游。新增 `egressProxyOrDefault`（`server/server.go`）：
+  profile 显式代理优先，留空回落 `ARTEX_LLM_PROXY`；`loadLLMConfig` / `loadProfileConfig` / `setLLM` /
+  `testLLM` 四处 `agent.ConfigFrom` 统一。本机直跑且没设该 env 时留空仍是直连。
+  `GET /api/llm/presets` 增 `proxy_default`，LLM 表单的代理占位与帮助文案直接写「留空 = 用部署默认出口 …」。
+- **联网搜索的「独立出口代理」同样回落**：`Manager.WebSearchOpts` 与 `POST /api/settings/web-search/test`
+  留空 → `ARTEX_LLM_PROXY`（默认栈即 `http://egress:3128`）；显式填的代理仍优先。设置页文案同步。
+
+### 文档
+
+- README A3 加「代理留空 = 用部署默认出口」说明；常见问题新增两行（LLM 连接 DNS 失败、联网搜索测试失败）；
+  `docs/redev/12-llm-presets.md` 加第 6 节；`05-decisions.md` 加 D25；`09-diff-from-upstream.md` 更新测试计数。
+
+### 测试
+
+- 新增 `server/llm_proxy_fallback_test.go`：`TestLLMProxyOrDefault`（优先级/去空白/无 env 直连）、
+  `TestProfileConfigFallsBackToEnvProxy`（DB profile → `agent.Config` 的代理转换）、
+  `TestLLMPresetsEndpointReportsProxyDefault`、`TestWebSearchProxyFallsBackToEnvProxy`（空 → env、显式优先）。
+
 ## [Fork-0.5.0] - 2026-12-21
 
 ### 新增

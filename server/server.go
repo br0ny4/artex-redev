@@ -337,13 +337,32 @@ func (s *Server) agentRunSeconds(key string) int {
 	return a.RunSecs
 }
 
+// egressProxyOrDefault resolves the outbound proxy for an application-side
+// egress call (LLM completion, web search): an explicitly configured proxy
+// wins; an empty value falls back to ARTEX_LLM_PROXY.
+//
+// Why: under the default Docker compose (L2 egress lockdown) the artex container
+// sits on an internal-only network with no route to the internet, and compose
+// exports ARTEX_LLM_PROXY=http://egress:3128 for the agent env path. A profile
+// created in the UI used to ignore that env var and dial directly, which fails
+// with "dial tcp: lookup api.deepseek.com on 127.0.0.11:53: server misbehaving"
+// (Docker's embedded DNS cannot resolve without an upstream route). The same
+// applies to web search: the search proxy field used to mean "empty = direct".
+// Host-run deployments have no ARTEX_LLM_PROXY, so empty still means direct.
+func egressProxyOrDefault(proxy string) string {
+	if p := strings.TrimSpace(proxy); p != "" {
+		return p
+	}
+	return strings.TrimSpace(os.Getenv("ARTEX_LLM_PROXY"))
+}
+
 // loadLLMConfig reads the active LLM profile from PG (llm_profiles).
 func (s *Server) loadLLMConfig() (agent.Config, bool) {
 	p, err := s.m.pg.ActiveProfile()
 	if err != nil || p == nil {
 		return agent.Config{}, false
 	}
-	cfg := agent.ConfigFrom(p.Format, p.Model, p.BaseURL, p.APIKey, p.Proxy)
+	cfg := agent.ConfigFrom(p.Format, p.Model, p.BaseURL, p.APIKey, egressProxyOrDefault(p.Proxy))
 	cfg.RatePerSecond, cfg.RatePerMinute = p.RatePerSecond, p.RatePerMinute
 	cfg.ContextWindowK = p.ContextWindowK
 	cfg.ThinkingType = p.ThinkingType
@@ -514,7 +533,7 @@ func (s *Server) loadProfileConfig(id int64) (agent.Config, bool) {
 	if err != nil || p == nil {
 		return agent.Config{}, false
 	}
-	cfg := agent.ConfigFrom(p.Format, p.Model, p.BaseURL, p.APIKey, p.Proxy)
+	cfg := agent.ConfigFrom(p.Format, p.Model, p.BaseURL, p.APIKey, egressProxyOrDefault(p.Proxy))
 	cfg.RatePerSecond, cfg.RatePerMinute = p.RatePerSecond, p.RatePerMinute
 	cfg.ContextWindowK = p.ContextWindowK
 	cfg.ThinkingType = p.ThinkingType
@@ -1372,7 +1391,7 @@ func (s *Server) setLLM(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	cfg := agent.ConfigFrom(req.Provider, req.Model, req.BaseURL, req.APIKey, req.Proxy)
+	cfg := agent.ConfigFrom(req.Provider, req.Model, req.BaseURL, req.APIKey, egressProxyOrDefault(req.Proxy))
 	cfg.RatePerSecond, cfg.RatePerMinute = req.RatePerSecond, req.RatePerMinute
 	cfg.ThinkingType = req.ThinkingType
 	cfg.ReasoningEffort = req.ReasoningEffort
@@ -1431,7 +1450,7 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	cfg := agent.ConfigFrom(req.Provider, req.Model, req.BaseURL, req.APIKey, req.Proxy)
+	cfg := agent.ConfigFrom(req.Provider, req.Model, req.BaseURL, req.APIKey, egressProxyOrDefault(req.Proxy))
 	// mirror production: send the SAME thinking params so a provider that rejects the
 	// reasoning_effort/thinking field fails the test too (no false "test ok, run 400").
 	cfg.ThinkingType = req.ThinkingType
@@ -3639,9 +3658,10 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Backend) != "" {
 		backend = req.Backend
 	}
-	// Proxy is taken from the form as-is (empty = direct), so testing reflects exactly
-	// what's shown — including an intentional "clear proxy to test direct" before saving.
-	proxy := strings.TrimSpace(req.Proxy)
+	// Proxy follows the same rule as runtime (WebSearchOpts): an empty field means
+	// "use the deployment default egress" (ARTEX_LLM_PROXY), not "direct" — so the
+	// test button reflects exactly what a saved blank field will do.
+	proxy := egressProxyOrDefault(req.Proxy)
 	// API keys are secrets the form omits when already saved, so fall back to stored.
 	braveKey := storedBraveKey
 	if strings.TrimSpace(req.BraveKey) != "" {

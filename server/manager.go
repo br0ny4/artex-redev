@@ -596,7 +596,9 @@ func (m *Manager) WebSearchOpts() agent.WebSearchOpts {
 	if on && backend == "tavily" && strings.TrimSpace(tavilyKey) == "" {
 		on = false
 	}
-	o := agent.WebSearchOpts{Enabled: on, Backend: backend, BraveKey: braveKey, TavilyKey: tavilyKey, Proxy: proxy}
+	// 空代理不是「直连」而是「用部署默认出口」：默认 Docker 栈（L2 出网收口）里容器没有
+	// 直连外网，靠 ARTEX_LLM_PROXY 指向 egress；本机直跑且未设该变量时仍为直连。
+	o := agent.WebSearchOpts{Enabled: on, Backend: backend, BraveKey: braveKey, TavilyKey: tavilyKey, Proxy: egressProxyOrDefault(proxy)}
 	if backend == deepSeekWebSearchBackend {
 		o.DeepSeekBaseURL, o.DeepSeekAPIKey, o.DeepSeekModel = m.deepSeekSearchCreds()
 	}

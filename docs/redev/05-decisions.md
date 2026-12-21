@@ -416,6 +416,25 @@
 - **复盘条件**：用户反映预设填出来跑不通 → 先查 `docs/redev/12-llm-presets.md` 的映射表是否落后于
   norma 的 llm 包；若更多厂商被点名，把 `llmPresets()` 数据化（同一结构加条目）即可，界面不用动。
 
+## D25 · 应用侧出网（LLM / 联网搜索）的「代理留空」回落 `ARTEX_LLM_PROXY`（2026-12-21）
+
+- **决定**：`server/server.go` 新增 `egressProxyOrDefault(proxy)`：显式代理优先，空则取
+  `ARTEX_LLM_PROXY`，再空则直连。四处 `agent.ConfigFrom`（`loadLLMConfig`/`loadProfileConfig`/`setLLM`/
+  `testLLM`）与联网搜索的两处（`Manager.WebSearchOpts`、`testWebSearch`）全部改用它；
+  `GET /api/llm/presets` 增 `proxy_default`，LLM 表单与设置页文案写明「留空 = 用部署默认出口」。
+- **理由**：v0.4 把默认 compose 改成 L2 出网收口（artex 只挂 internal 网络，唯一出口是 egress），
+  compose 导出了 `ARTEX_LLM_PROXY=http://egress:3128`，但只有无 DB profile 的 `agent.FromEnv` 路径读它；
+  UI 建的 profile 留空 = 直连 → 用户点完 DeepSeek 预设 + 测试连接直接得到
+  `lookup api.deepseek.com on 127.0.0.11:53: server misbehaving`。**默认栈必须开箱可用**：
+  要么逼用户手填 `http://egress:3128`（"又缺这个"），要么让「留空」的语义对齐部署事实（走默认出口）。
+  选后者；显式代理仍优先，宿主直跑不设该 env 时留空仍是直连，不改变老行为。
+- **代价**：`ARTEX_LLM_PROXY` 从「env 路径专用」变成「所有空代理的默认出口」，语义上略超出字面；
+  配置文件里显式写 `proxy: ""` 无法再表达"强制直连"（要直连就在 host 上跑或别设该 env）。
+  文案与 `proxy_default` 接口让"留空"的含义在 UI 可见，避免隐形默认。联网搜索的独立代理同此。
+- **复盘条件**：若同时需要「默认出口 + 个别配置强制直连」，给 Profile 加三态（继承 / 无 / 自定义）或
+  单独 `ARTEX_WEBSEARCH_PROXY`；若 agent 侧（工具 bash 出网）出现同样的 DNS 现象，说明还有出网路径没接
+  默认出口，按同一 `egressProxyOrDefault` 原则排查（`ARTEX_GLOBAL_PROXY` 由 L3 代理兜底）。
+
 ---
 
 # 下一步（自主执行顺序）

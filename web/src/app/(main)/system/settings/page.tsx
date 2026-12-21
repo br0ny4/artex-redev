@@ -588,7 +588,7 @@ export default function SystemSettingsPage() {
                   <Input
                     id="ws-proxy"
                     autoComplete="off"
-                    placeholder="http://host:port 或 socks5://host:port（留空=直连）"
+                    placeholder="http://host:port 或 socks5://host:port（留空=用部署默认出口）"
                     value={proxyInput}
                     disabled={!loaded || savingProxy}
                     onChange={(e) => setProxyInput(e.target.value)}
@@ -599,6 +599,9 @@ export default function SystemSettingsPage() {
                 </div>
                 <p className="text-muted-foreground text-xs">
                   独立出口代理，仅用于访问搜索端点（VPN/SOCKS 等）。与记录流量的 MITM 代理无关；网络不通时经此代理访问。
+                  留空会用部署默认出口 <code className="font-mono">ARTEX_LLM_PROXY</code>
+                  （默认 Docker 栈里是 <code className="font-mono">http://egress:3128</code>
+                  ，因为容器在 internal 网络里没有直连外网）；本机直跑且未设该变量时留空才是直连。
                 </p>
               </div>
             )}

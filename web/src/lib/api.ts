@@ -1031,7 +1031,11 @@ export const api = {
       session_header_key,
     }),
   // 服务商预设（DeepSeek 三种协议入口等）：只做「新建配置」表单的预填。
-  llmPresets: () => get<{ presets: LLMPreset[] }>("/llm/presets").then((r) => arr(r.presets)),
+  // proxyDefault = 部署级 LLM 出口代理（ARTEX_LLM_PROXY）：配置的「代理」留空时用它（容器默认栈要靠它出网）。
+  llmPresets: async () => {
+    const r = await get<{ presets: LLMPreset[]; proxy_default?: string }>("/llm/presets");
+    return { presets: arr(r.presets), proxyDefault: r.proxy_default ?? "" };
+  },
   llmProfiles: () => get<{ profiles: LLMProfile[] }>("/llm/profiles").then((r) => arr(r.profiles)),
   saveLLMProfile: (p: {
     id?: number; // omit/0 = create; set = update that profile

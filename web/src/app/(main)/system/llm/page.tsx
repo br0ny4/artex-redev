@@ -337,6 +337,9 @@ function ProfileSheet({
   // 服务商预设：只在「新建」时展示，点了只是预填表单（仍可改任何字段），不落库。
   const [presets, setPresets] = React.useState<LLMPreset[]>([]);
   const [presetKey, setPresetKey] = React.useState<string | null>(null);
+  // 部署级 LLM 出口代理（ARTEX_LLM_PROXY）：代理留空时服务端回落到它；默认 Docker 栈这里是
+  // http://egress:3128（容器在 internal 网络里没有直连外网，留空直连会 DNS 失败）。
+  const [proxyDefault, setProxyDefault] = React.useState("");
 
   // 每次打开时从传入的 profile 灌一遍表单（新建则重置为默认值）。抽屉关掉再打开
   // 就是一次干净的开始，不会留下上一个配置的残影。
@@ -373,8 +376,11 @@ function ProfileSheet({
     let alive = true;
     void api
       .llmPresets()
-      .then((list) => {
-        if (alive) setPresets(list);
+      .then((r) => {
+        if (alive) {
+          setPresets(r.presets);
+          setProxyDefault(r.proxyDefault);
+        }
       })
       .catch(() => {
         // 预设拉不到就不显示入口，用户仍可手填；不打扰。
@@ -678,13 +684,28 @@ function ProfileSheet({
             <Input
               id="p-proxy"
               className="font-mono"
-              placeholder="socks5://user:pass@127.0.0.1:1080 · http://127.0.0.1:8080"
+              placeholder={
+                proxyDefault
+                  ? `留空 = 用部署默认出口 ${proxyDefault}`
+                  : "socks5://user:pass@127.0.0.1:1080 · http://127.0.0.1:8080"
+              }
               value={proxy}
               onChange={(e) => setProxy(e.target.value)}
             />
             <p className="text-muted-foreground text-xs">
               仅 LLM 出站请求走此代理，支持 http/https/socks5，可带账号密码（如
-              socks5://user:pass@host:port，密码含特殊字符需 URL 编码）；留空表示不使用代理（直连）。
+              socks5://user:pass@host:port，密码含特殊字符需 URL 编码）。
+              {proxyDefault ? (
+                <>
+                  {" "}
+                  <b>
+                    留空 = 用部署默认出口 <code className="font-mono">{proxyDefault}</code>
+                  </b>
+                  （Docker 默认栈的容器在 internal 网络里没有直连外网，必须经 egress 转发；留空不再等于直连）。
+                </>
+              ) : (
+                " 留空表示不使用代理（直连）。"
+              )}
             </p>
           </div>
 

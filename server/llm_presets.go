@@ -1,6 +1,10 @@
 package server
 
-import "net/http"
+import (
+	"net/http"
+	"os"
+	"strings"
+)
 
 // LLMPreset 是「新建模型配置」表单的预填模板。
 //
@@ -96,6 +100,14 @@ func llmPresets() []LLMPreset {
 }
 
 // GET /api/llm/presets
+//
+// proxy_default is the deployment-level outbound proxy (ARTEX_LLM_PROXY). Under
+// the default Docker compose it is http://egress:3128 and a profile whose own
+// proxy field is blank falls back to it (see llmProxyOrDefault); the form shows
+// it as the placeholder so users know a blank proxy is not "no internet".
 func (s *Server) llmPresetList(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"presets": llmPresets()})
+	writeJSON(w, 200, map[string]any{
+		"presets":       llmPresets(),
+		"proxy_default": strings.TrimSpace(os.Getenv("ARTEX_LLM_PROXY")),
+	})
 }

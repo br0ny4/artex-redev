@@ -53,7 +53,9 @@
 ## 4. 接口与界面
 
 - `GET /api/llm/presets` → `{"presets": [ {key, vendor, name, format, base_url, model, models,
-  context_window_k, thinking_type, reasoning_effort, note, key_url, doc_url}, ... ]}`。
+  context_window_k, thinking_type, reasoning_effort, note, key_url, doc_url}, ... ],
+  "proxy_default": "http://egress:3128"}`。`proxy_default` 是部署级 `ARTEX_LLM_PROXY`（未设为空串），
+  界面用它把代理输入框的占位与帮助文案写成「留空 = 用部署默认出口 …」。
   路由在 `server/server.go`（`GET /api/llm/profiles` 之前），走登录鉴权。
 - 前端类型 `LLMPreset`（`web/src/lib/types.ts`）、方法 `api.llmPresets()`（`web/src/lib/api.ts`）。
 - 表单（`web/src/app/(main)/system/llm/page.tsx` 的 `ProfileSheet`）新建时顶部出现「从服务商预设开始」
@@ -71,3 +73,39 @@
   不调用 DeepSeek `/models` 验证模型名（预设只是提示，用户可改）；未在 `web` mock 模式加路由
   （mock 没有 LLM profile 数据，预设入口只在拉取成功时显示）。
 - 上游已支持 DeepSeek 联网搜索（`server/manager.go` 的 `deepSeekSearchCreds`），本切片只补"怎么把它配对"。
+
+## 6. 代理：留空 = 用部署默认出口（v0.5.1）
+
+**问题**（2026-12-21 用户实测）：按 A3 点预设、填 Key、点「测试连接」报
+`连接失败: Post "https://api.deepseek.com/anthropic/v1/messages": dial tcp: lookup api.deepseek.com on 127.0.0.11:53: server misbehaving`。
+
+**根因**：默认 Docker 栈（L2 出网收口，`docker-compose.yml`）里 `artex` 只挂 `internal: true` 网络、
+没有直连外网，compose 导出 `ARTEX_GLOBAL_PROXY` / `ARTEX_LLM_PROXY=http://egress:3128`。
+但 `ARTEX_LLM_PROXY` 此前只有 `agent.FromEnv()`（没有 DB profile 时才走）读取；UI 保存的 profile 走
+`agent.ConfigFrom(..., p.Proxy)`，而表单里「代理（可选）」留空 = 直连 → Docker 内嵌 DNS（127.0.0.11）没有上游，
+解析即失败。
+
+**改法**：`server/server.go` 新增
+
+```go
+func egressProxyOrDefault(proxy string) string {
+    if p := strings.TrimSpace(proxy); p != "" { return p }
+    return strings.TrimSpace(os.Getenv("ARTEX_LLM_PROXY"))
+}
+```
+
+- 四个 `agent.ConfigFrom` 调用点全部改用它：`loadLLMConfig`（全局激活配置）、`loadProfileConfig`
+  （`providerForProfile` 走这条，含任务/会话用的配置）、`setLLM`、`testLLM`（测试连接）。
+- 优先级：profile 显式填的代理 > `ARTEX_LLM_PROXY` > 直连（host 上直接跑、没设该变量时的老行为）。
+- `GET /api/llm/presets` 返回 `proxy_default`；LLM 表单占位文案变「留空 = 用部署默认出口 http://egress:3128」，
+  帮助文案写明默认 Docker 栈的容器没有直连外网。
+- 同类问题一并修：**联网搜索的「独立出口代理」**（`Manager.WebSearchOpts` 与
+  `POST /api/settings/web-search/test`）留空 → `egressProxyOrDefault`；设置页文案同步。
+
+**测试**：`server/llm_proxy_fallback_test.go` 四个用例：
+`TestLLMProxyOrDefault`（优先级/去空白/无 env 直连）、`TestProfileConfigFallsBackToEnvProxy`
+（DB profile → `loadProfileConfig`）、`TestLLMPresetsEndpointReportsProxyDefault`、
+`TestWebSearchProxyFallsBackToEnvProxy`（`WebSearchOpts` 空 → env、显式优先）。
+
+**边界**：DeepSeek 官方联网搜索由 DeepSeek 服务端执行、不经本机代理（仍走 LLM 端点，已随之修复）；
+`ARTEX_LLM_PROXY` 本身设空时留空仍是直连；显式填错代理不会自动改用默认出口（用户显式选择优先）。
