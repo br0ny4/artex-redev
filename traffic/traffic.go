@@ -73,6 +73,33 @@ CREATE TABLE IF NOT EXISTS blob_refs (
   PRIMARY KEY (hash, exchange_id)
 );
 CREATE INDEX IF NOT EXISTS idx_blob_refs_ex ON blob_refs(exchange_id);
+
+CREATE TABLE IF NOT EXISTS ws_connections (
+  id        TEXT PRIMARY KEY,
+  ts        INTEGER NOT NULL DEFAULT 0,
+  host      TEXT NOT NULL DEFAULT '',
+  url       TEXT NOT NULL DEFAULT '',
+  path      TEXT NOT NULL DEFAULT '',
+  frames    INTEGER NOT NULL DEFAULT 0,
+  denied    INTEGER NOT NULL DEFAULT 0,
+  closed_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_ws_conn_ts ON ws_connections(ts);
+CREATE TABLE IF NOT EXISTS ws_frames (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  conn_id   TEXT NOT NULL DEFAULT '',
+  seq       INTEGER NOT NULL DEFAULT 0,
+  ts        INTEGER NOT NULL DEFAULT 0,
+  dir       TEXT NOT NULL DEFAULT '',
+  opcode    INTEGER NOT NULL DEFAULT 0,
+  size      INTEGER NOT NULL DEFAULT 0,
+  denied    INTEGER NOT NULL DEFAULT 0,
+  rule      TEXT NOT NULL DEFAULT '',
+  reason    TEXT NOT NULL DEFAULT '',
+  payload   TEXT NOT NULL DEFAULT '',
+  truncated INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_ws_frames_conn ON ws_frames(conn_id, seq);
 `
 
 // ftsSchema is applied separately from indexSchema: a driver build without FTS5
@@ -1055,6 +1082,9 @@ func (t *Traffic) DeleteHost(host string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if err := t.deleteWSWhere(tx, `host LIKE ?`, like); err != nil {
+		return 0, err
+	}
 	// Staged before the commit so a filesystem failure can still abort the whole
 	// deletion, and before gcBlobs so reference collection sees the correct live
 	// set — a staged tree is invisible to it.
@@ -1103,6 +1133,9 @@ func (t *Traffic) DeleteAll() (deleted int64, reclaimed int64, err error) {
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op once committed
 	if deleted, err = t.deleteWhere(tx, `1=1`); err != nil {
+		return 0, 0, err
+	}
+	if err := t.deleteWSWhere(tx, `1=1`); err != nil {
 		return 0, 0, err
 	}
 	// Staged before the commit so a filesystem failure can still abort the whole

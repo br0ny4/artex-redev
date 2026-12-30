@@ -36,6 +36,7 @@
 | 流水线阶段 2–3（自有） | 候选 + 平台核对可达性 | `vulnpipe TestReachabilityStates`、`server TestVulnCandidateTrafficHopVerified`、`server TestVulnCandidateSourceHopScope` | ✅ | 可达性是"核对证据"不是"证明可达"，不阻断导出 |
 | 离线/本地宿主机边界 | 破坏本机、执行不可信文件始终拒 | `policy TestHostBoundaryOfflineRelaxations`、`policy TestEngineHostBoundaryByPack` | ✅ | 离线域放宽分析动作（内联解释器/回环/临时目录写），但不越过宿主机安全 |
 | 浏览器动作 | 只读/写/脚本三分类 | `policy TestBrowserReadTargetScope`、`policy TestBrowserScriptReadOnly`、`policy TestBrowserWriteRules` | ✅ | 写动作要测试账号；脚本只准只读取证写法；CDP 直连时 L3 仍失效（部署层靠代理） |
+| WebSocket 业务流（自有增强） | 握手（WSS）与逐帧判定：`policy/ws.go` + `traffic/ws.go` | `policy TestWSHandshakeAllowedInScope`、`policy TestWSHandshakeOutOfScopeHolds`、`policy TestWSFrameDestructiveDenied`、`policy TestWSFrameServerSensitiveDenied`、`traffic TestWSFramesRecordedAndDestructiveFrameDenied`、`traffic TestWSSHandshakeBlockedOutOfScope`、`server TestTrafficWSAPI` | 🟡 | WSS 握手范围外 403 不升级（e2e 证明）；帧判定后标 `denied` + `L3-ws` 审计，但**帧已发出拦不住**（mitmproxy 的 `WebSocketMessage` 钩子无返回值）；明文 `ws://` 走 CONNECT 隧道嗅探只能事后记录；CDP 直连不经代理不覆盖 |
 
 ## 3. 缺口清单（诚实版）
 
@@ -46,6 +47,8 @@
 1. **6.x 的 6.8/6.9（资金/CSRF）**：无法从单条请求判定，仍靠语义分级 + R9 红线近似。
 2. **3.x"脚本必须带计数器"、5.x"只留 3 条样本"**：仍是声明式。
 3. **8.x"报告后清理"**：需显式 `POST` 触发（GET 无删除副作用），是"可强制"而非"自动完成"。
+4. **WebSocket 帧级拦截**：`WebSocketMessage` 钩子无返回值，被拒帧已发出，只能标记 + 审计；只有 WSS 握手能拦。
+   见 05 D26。
 
 ## 4. 这张表怎么被校验
 

@@ -2,6 +2,32 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Unreleased]
+
+### 新增
+
+- **WebSocket 业务流量纳入 L3（代理路径）**：`policy/ws.go` 新增 `DecideWSHandshake`（握手：stop-all / 时间窗 /
+  越界抑制 / 范围 / 握手路径语义 / 预算 +1）与 `CheckWSFrame`（c2s 帧按 A–F 语义分级：A/B `R1_destructive`、
+  ClassDeny、HighRisk `R9_money`；s2c 帧走 `InspectResponse` 敏感信息即停；unknown 不挂起）；`traffic/ws.go`
+  接 go-mitmproxy 的 `Requestheaders`（只处理 `Upgrade: websocket`：拒绝回 403 + `X-ArtEx-Policy` 且不升级）与
+  `WebSocketStart/Message/End` 钩子，连接与帧落 SQLite（`ws_connections` / `ws_frames`，帧负载截断 4 KB）；
+  新增只读接口 `GET /api/traffic/ws`、`GET /api/traffic/ws/frames?id=`；`DeleteHost` / `DeleteAll` 同步清理 WS 表。
+  **边界**：帧级拦截做不到（`WebSocketMessage` 钩子无返回值，已发出的帧只标 `denied` + 计 `L3-ws` 审计）；
+  只有 WSS 握手能拦（明文 `ws://` 走 CONNECT 隧道嗅探，无前置钩子，只能事后记录）；CDP 直连不经代理不覆盖。
+  决策见 05 D26。
+
+### 文档
+
+- README「执行层拦什么」加 WebSocket 行与说明段；「进展与计划」当前状态/里程碑 P3/下一步同步；11 合规矩阵加
+  WebSocket 行；05 加 D26；09 计数更新。
+
+### 测试
+
+- `policy/ws_test.go` 8 个（握手放行/无上下文/越界挂起/删除参数拒；帧良性放行、unknown 不挂起、删除语义拒、
+  服务端敏感帧拒、越界主机帧拒）；`traffic/ws_e2e_test.go` 2 个（真实代理 + gorilla 客户端：c2s/s2c 帧落库、
+  删除帧标 `denied R1_destructive`、DeleteHost 连带删 WS；WSS 范围外握手 403 不升级并落索引）；
+  `server/traffic_ws_test.go` 1 个（接口形状）。
+
 ## [Fork-0.5.1] - 2026-12-21
 
 ### 修复

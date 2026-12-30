@@ -435,12 +435,35 @@
   单独 `ARTEX_WEBSEARCH_PROXY`；若 agent 侧（工具 bash 出网）出现同样的 DNS 现象，说明还有出网路径没接
   默认出口，按同一 `egressProxyOrDefault` 原则排查（`ARTEX_GLOBAL_PROXY` 由 L3 代理兜底）。
 
+## D26 · WebSocket 业务流量走代理侧钩子捕获 + 判定，不引 CDP shim（2026-12-30）
+
+- **决定**：用 go-mitmproxy 已支持的 WebSocket 钩子把 WS 纳入 L3：`traffic/ws.go` 的 `Requestheaders`
+  只处理 `Upgrade: websocket` 的 HTTPS 升级（`DecideWSHandshake` 非 allow → `f.Response` 403 +
+  `X-ArtEx-Policy` + 落索引，攻击者不再升级）；`WebSocketStart/Message/End` 把连接与帧写进 SQLite
+  `ws_connections` / `ws_frames`。`policy/ws.go`：`DecideWSHandshake`（stop-all → 时间窗 → 越界抑制 →
+  范围 → 握手路径语义 → 预算 +1）与 `CheckWSFrame`（c2s 帧 `Classify`：A/B→`R1_destructive`、ClassDeny、
+  HighRisk→`R9_money`；s2c 帧 `InspectResponse` 敏感信息即停；`CheckHost` 复查；unknown 不挂起）。
+  新增 `GET /api/traffic/ws`、`GET /api/traffic/ws/frames?id=`；`DeleteHost`/`DeleteAll` 一并删 WS 表。
+- **理由**：README 下一步第 1 条本来是"CDP WebSocket 帧捕获（小 CDP shim）"，但经代理的 WS 流量（WSS、
+  明文 ws 经 CONNECT）本来就在 go-mitmproxy 的视野里，库已有钩子——不引新通道、不引 CDP shim 就能覆盖
+  "工具走代理"的主路径（浏览器、curl、脚本都走 L3 代理），同一出口、同一份审计、同一套预算；CDP shim
+  还需另起协议通道并防直连绕过，先做代理路径。
+- **边界（诚实）**：① `WebSocketMessage` 钩子没有返回值、转发用的是局部 msg → 帧级**拦不住**，只能
+  `denied` 标记 + `L3-ws` 审计；② 只有 WSS 升级能握手拦；明文 `ws://` 走 `httpsDialLazyAttack` 嗅探 →
+  `webSocketHandler.handle`，没有前置钩子，只能事后记录（且 path 为空，只有 CONNECT host）；③ 帧判定的
+  unknown 不挂起（否则页面每开一个 WS 都可能全量停止）；④ task 上下文与现有 L3 一致恒 `""`；⑤ CDP 直连
+  不经代理仍不在覆盖内。
+- **代价**：SQLite 多两张表（帧负载截断 4 KB）；WS 帧写与 `record` 共用 `wmu`；只有握手计一次
+  `total_requests_per_task`（帧数不是预算维度，防长连接吃光额度；以后要限再加 counter）。
+- **复盘条件**：若要"拦住某条业务帧"，只能靠握手规则/操作员挂起（Stop-All）或换能返回 error 的 WS 代理；
+  若 CDP 直连成主要路径，补 CDP shim（`Network.webSocketFrameReceived` / `webSocketFrameSent`）。
+
 ---
 
 # 下一步（自主执行顺序）
 
-1. **CDP WebSocket 帧捕获**：现在的 `chrome-devtools-mcp` 没有帧级接口，需要小 CDP shim
-   （`Network.webSocketFrameReceived`）才能把 WS 业务也纳入 L3。
+1. **CDP 直连时的 WebSocket 帧捕获**：代理路径（WSS 握手 + 帧记录/判定，2026-12-30，见 D26）已落地；
+   剩下 chrome-devtools-mcp 走 CDP 直连、不经代理时——需要小 CDP shim（`Network.webSocketFrameReceived`）。
 2. **P4 蓝队域包**（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104）。
 3. 规范 6.8/6.9（资金/CSRF）与 3.x 计数器、5.x 样本仍是声明式近似（见 11 §3）。
 4. 首启引导：未配 LLM / 未启用策略时在页面上直接提示（现在只在日志里），减少"任务不跑"的困惑。

@@ -241,9 +241,17 @@ docker compose up -d && docker compose logs artex | grep "已启用"
 | **L1** 命令/工具 | 扫描器未审批、内联解释器、RCE 只读白名单、敏感文件读取、命令目标越界 → 拦截 |
 | **L3** 请求 | 范围外 / 删除类 / 覆盖类 / 资金类 / 未标注测试账号 → **不发包**，回平台管控 403 |
 | **L3** 响应 | 源码、配置、密钥、超限响应 → 截断，原文不进模型上下文 |
+| **L3** WebSocket | 握手（WSS）范围外 → 403 不升级；帧逐条判定：客户端删除/覆盖/资金语义 → 标 `denied` + 审计（**已发出的帧拦不回**）；服务端敏感帧 → 标 `denied` |
 | **L2** 出网 | 容器只有 `internal` 网络（无默认路由）+ 唯一 egress squid；`nmap`/裸 TCP 也出不去 |
 
 查看判定与证据链：`GET /api/policy/status`、`/api/policy/decisions`、`/api/policy/chain`。
+
+**WebSocket 业务流量**（`policy/ws.go` + `traffic/ws.go`，2026-12-30 起）：握手走 `DecideWSHandshake`
+（stop-all → 时间窗 → 越界抑制 → 范围 → 握手路径语义 → 预算 +1），拒绝就回 403 + `X-ArtEx-Policy`、不升级；
+建连后每帧走 `CheckWSFrame`（c2s 按语义分级 / s2c 走 `InspectResponse` 敏感即停，unknown **不**挂起，免得每个
+页面 WS 都变全量停止）。**能拦的是 WSS 握手；帧只能事后标记**——go-mitmproxy 的钩子没有返回值，而且明文
+`ws://` 经 CONNECT 隧道嗅探的路径没有前置钩子。记录：`GET /api/traffic/ws`、`GET /api/traffic/ws/frames?id=…`；
+`DELETE /api/traffic/hosts`（或 `/api/traffic/all`）会把该 host 的 WS 记录一并清掉。CDP 直连（不经代理）仍不在覆盖内。
 
 **需要人确认时全量停止**（规范 7.3）：范围归属不明 / 接口语义判不清 / 预算耗尽时，平台挂起整个
 engagement，把问题原样转给操作员；未获明确答复前所有请求与命令都被挡下。挂起时还会**暂停正在运行
@@ -457,7 +465,7 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 
 ## 进展与计划
 
-> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-12-21（v0.5.1 修复默认 Docker 栈下 LLM / 联网搜索的代理回落：配置里代理留空 → 用部署默认 `ARTEX_LLM_PROXY=http://egress:3128`，修 `lookup api.deepseek.com on 127.0.0.11:53: server misbehaving`；同日前一版 v0.5.0 加了 DeepSeek 服务商预设，见 [12](docs/redev/12-llm-presets.md)）。
+> 本节**每次提交都更新**：记录"现在到哪、下一步做什么"。最近更新：2026-12-30（WebSocket 业务流量纳入 L3：代理侧 `Requestheaders` 拦 WSS 握手 + 每帧语义/敏感判定并落 SQLite，`GET /api/traffic/ws` 可查；见 05 D26）。此前：2026-12-21 v0.5.1 修默认 Docker 栈下 LLM / 联网搜索的代理回落，v0.5.0 加 DeepSeek 服务商预设（[12](docs/redev/12-llm-presets.md)）。
 > 状态：✅ 已完成 · 🚧 进行中 · 📋 计划中
 
 ### 当前状态
@@ -490,6 +498,11 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 - **LLM 预设**：新建模型配置时一键预填 DeepSeek 三种协议入口（`GET /api/llm/presets`；Anthropic 兼容那条
   是唯一支持 DeepSeek 服务端联网搜索的；思考参数按协议的 `thinking.type` / `reasoning_effort` / `reasoning.effort`
   分别填好）。预设只预填不落库，保存仍走原接口。
+- **WebSocket 业务流量纳入 L3**：代理侧 HTTP Upgrade 握手（WSS）走 `DecideWSHandshake`——范围/时间窗/预算照旧，
+  带删除/覆盖语义的握手路径直接 403 不升级；连接建立后每一帧都判定并落 SQLite（`ws_connections` / `ws_frames`）：
+  客户端→服务端帧按 A–F 语义分级（`delete` 等标 `denied` 并计 `L3-ws` 审计），服务端→客户端帧走敏感信息即停。
+  `GET /api/traffic/ws` 与 `GET /api/traffic/ws/frames?id=…` 可查（帧负载截断 4 KB）。**帧级拦不住**（mitmproxy
+  的 `WebSocketMessage` 钩子没有返回值，被拒的帧已经发出，只做标记+审计）；明文 `ws://` 只能事后记录。
 - **默认栈开箱连通（v0.5.1）**：UI 建的 LLM 配置与联网搜索的「代理」留空时自动回落 `ARTEX_LLM_PROXY`
   （默认 compose 即 `http://egress:3128`）；此前留空=直连，在只挂 internal 网络的容器里必 DNS 失败
   （`127.0.0.11:53 server misbehaving`）。显式填的代理仍然优先；本机直跑且没设该 env 时留空照旧直连。
@@ -506,13 +519,13 @@ FLASH 通报，全球金融/政府/科技/国防等行业受影响；公网上�
 | P1.7 | `/api/auth/init` 一次性 setup token + 前端配合 | ✅ |
 | P2 | 离线域包：`binary_re`、`source_audit`、`malware_triage`；离线域只守宿主机边界 | ✅ |
 | P2.5 | 0day 流水线：候选 → 可达性 → 触发验证 → **三道准入门** | ✅ 门与候选均落地（[08](docs/redev/08-0day-pipeline.md)） |
-| P3 | 在线域包：`web_pentest` ✅、`bounty_recon` ✅、`browser_pentest` + CDP 浏览器动作判定 ✅（WebSocket 帧捕获仍缺） | ✅ |
+| P3 | 在线域包：`web_pentest` ✅、`bounty_recon` ✅、`browser_pentest` + CDP 浏览器动作判定 ✅、WebSocket 帧捕获（代理路径）✅ | ✅ |
 | P4 | 蓝队域包（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104） | 📋 |
 
 ### 下一步（按优先级）
 
-1. **CDP WebSocket 帧捕获**：现在的 `chrome-devtools-mcp` 没有帧级接口，需要小 CDP shim
-   （`Network.webSocketFrameReceived`）才能把 WS 业务也纳入 L3。
+1. **CDP 直连时的 WebSocket 帧捕获**：代理路径（WSS 握手 + 帧记录/判定，2026-12-30，见 05 D26）已落地；
+   剩下 chrome-devtools-mcp 走 CDP 直连、不经代理时——需要小 CDP shim（`Network.webSocketFrameReceived`）。
 2. **P4 蓝队域包**（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104）。
 3. 规范 6.8/6.9（资金/CSRF）与 3.x 计数器、5.x 样本仍是声明式近似，见 [`docs/redev/11-compliance-matrix.md`](docs/redev/11-compliance-matrix.md) §3。
 4. 安装体验继续打磨：首启引导（未配 LLM / 未启用策略时的页面提示）、Windows 原生支持说明。
