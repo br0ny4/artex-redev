@@ -6,6 +6,17 @@
 
 ### 新增
 
+- **P4 蓝队域第一刀：`blue-detect` 域包 + Sigma 子集本地回放**。新域包 `policy/blue-detect/`
+  （离线、零出网、`scope.local_paths` 授权日志目录、`R14_evidence_modify` 证据只读 /
+  `R15_rule_publish` 规则发布红线、默认禁 ssh/curl/wget）与 `detecteval/` 引擎（Sigma 子集：
+  `selection` 字段映射/列表、`|contains|startswith|endswith|re|all`、`and/or/not`、括号、
+  `1 of selection*` / `any of` / `all of` / `all of them`；`condition` 可写在 `detection` 里或顶层；
+  超出子集直接报错）。新增 `POST /api/detect/replay`：输入 `{"rule","log_path"}`，返回
+  `total`/`matched`/`matches[]`（1 起始行号 + 事件）；`log_path` 必须在 `scope.local_paths` 内，
+  **未启用规范执行层 409**（不是任意文件读取口）；日志上限 64 MB，`max_matches` 默认 20 上限 100。
+  **边界**：不是完整 Sigma（聚合/timeframe/通配字段值未实现）；不评规则质量、不进三道准入门；
+  没有前端页面（先用 curl/API）。决策见 05 D27。
+
 - **WebSocket 业务流量纳入 L3（代理路径）**：`policy/ws.go` 新增 `DecideWSHandshake`（握手：stop-all / 时间窗 /
   越界抑制 / 范围 / 握手路径语义 / 预算 +1）与 `CheckWSFrame`（c2s 帧按 A–F 语义分级：A/B `R1_destructive`、
   ClassDeny、HighRisk `R9_money`；s2c 帧走 `InspectResponse` 敏感信息即停；unknown 不挂起）；`traffic/ws.go`
@@ -20,6 +31,8 @@
 
 - README「执行层拦什么」加 WebSocket 行与说明段；「进展与计划」当前状态/里程碑 P3/下一步同步；11 合规矩阵加
   WebSocket 行；05 加 D26；09 计数更新。
+- README 域包表/选包清单/新增「blue-detect（蓝队检测工程 / Sigma 规则回放）」小节、进展与计划（域包 7 个、
+  P4 🚧、下一步）；07 域包文档 §3.9；05 加 D27；09 域包表与计数（端点 25、测试 144）。
 
 ### 测试
 
@@ -27,6 +40,10 @@
   服务端敏感帧拒、越界主机帧拒）；`traffic/ws_e2e_test.go` 2 个（真实代理 + gorilla 客户端：c2s/s2c 帧落库、
   删除帧标 `denied R1_destructive`、DeleteHost 连带删 WS；WSS 范围外握手 403 不升级并落索引）；
   `server/traffic_ws_test.go` 1 个（接口形状）。
+- `detecteval/detecteval_test.go` 6 个（selection+filter 与行号、修饰符与 quantifier、all of them 与括号、
+  9 种规则错误、顶层 condition、JSONL 非法行）；`server/detect_replay_test.go` 3 个（命中行号 + 截断、
+  目录外/相对路径逃逸 403、坏规则/坏日志/缺字段/未启用策略 409）；`policy/packs_test.go` +2
+  （blue-detect 配置与模板安装）。
 
 ## [Fork-0.5.1] - 2026-12-21
 

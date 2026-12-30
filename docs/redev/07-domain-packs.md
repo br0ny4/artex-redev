@@ -1,8 +1,8 @@
 # 07 · 域包（domain pack）：同一套执行层，不同域策略
 
-> 状态：web-pentest ✅ / bounty-recon ✅ / browser-pentest ✅ / binary-re ✅ / source-audit ✅ / malware-triage ✅
-> 代码：`policy/embed.go`、`policy/{web-pentest,bounty-recon,browser-pentest,binary-re,source-audit,malware-triage}/`、
-> `policy/browser.go`、`policy/packs_test.go`
+> 状态：web-pentest ✅ / bounty-recon ✅ / browser-pentest ✅ / binary-re ✅ / source-audit ✅ / malware-triage ✅ / blue-detect ✅
+> 代码：`policy/embed.go`、`policy/{web-pentest,bounty-recon,browser-pentest,binary-re,source-audit,malware-triage,blue-detect}/`、
+> `policy/browser.go`、`policy/ws.go`、`detecteval/`、`policy/packs_test.go`
 
 ## 1. 为什么要域包
 
@@ -232,6 +232,40 @@ runtime:
 
 快速开始（`cp policy/browser-pentest/deployment-context.example.yaml …`，
 填登录态测试资产与 2 个测试账号，`ARTEX_ENGAGEMENT_FILE` 启动，日志打印 `pack=browser-pentest`）。
+
+## 3.9 blue-detect 包：蓝队检测工程域（Sigma 规则 + 本地回放）
+
+`blue-detect` 是 P4 蓝队域的第一个包：目标不是网络资产，而是**本地日志/告警/流量证据**；
+产物是**检测规则**（Sigma 风格 YAML）与可复算的回放结论。策略面与 `source-audit` 同构：
+离线（`requires_traffic_capture: false`）、零出网、`scope.local_paths` 目录清单授权、
+`R14_evidence_modify`（原始证据只读）/ `R15_rule_publish`（规则发布=外发）两条红线、
+默认禁用 ssh/curl/wget 等外传命令、总请求 50/任务。
+
+**规则回放**（`detecteval/` + `POST /api/detect/replay`）：
+
+- 输入：`{"rule": "<Sigma YAML>", "log_path": "evidence/auth.jsonl"}`；`log_path` 必须在
+  `scope.local_paths` 目录清单内（用与源码位置核对同一套 `resolveInRoots`），**未启用规范执行层时
+  直接 409** —— 这个接口不能变成任意文件读取入口。
+- 引擎只覆盖 Sigma 子集：`selection` 字段映射/映射列表、`|contains|startswith|endswith|re|all`、
+  `and/or/not`、括号、`1 of selection*` / `any of` / `all of` / `all of them`；`condition` 可写在
+  `detection` 里（Sigma 原生）或顶层。
+- 超出子集（未知修饰符、未知选择器、括号不配对、嵌套值）**直接 400 报错**，不静默当"不命中"。
+- 输出：`total` / `matched` / `matches[]`（1 起始 `line` + 事件原文；`max_matches` 默认 20 上限 100，
+  超出标 `matches_truncated`）。日志是 JSONL（一行一条 JSON 对象），非法行报出行号。
+- 它不替你判"这条规则好不好"——只回答"在这批样本上命中了哪几行"。规则质量仍由人/报告负责；
+  命中行号是可复算的证据。
+
+快速开始（`cp policy/blue-detect/deployment-context.example.yaml data/engagement.yaml`，填
+`scope.local_paths` 指向日志目录，`ARTEX_ENGAGEMENT_FILE=… ./artex`，启动日志打印 `pack=blue-detect`）：
+
+```bash
+curl -s -X POST http://127.0.0.1:8787/api/detect/replay -H "Authorization: Bearer $TOKEN" \
+  -d '{"rule":"<Sigma YAML>","log_path":"evidence/auth.jsonl"}'
+```
+
+诚实说明：`detecteval` 还不是完整 Sigma；聚合/关联、`timeframe`、CIDR/通配字段值、多修饰符链
+未实现。完整规则请跑 `sigma-cli` 或后端（suricata/zeek）回放；本接口用于"有没有命中、命中的是不是
+这几行"的确定性核对。**当前没有前端页面**（先用 curl/API）。
 
 ## 4. 新增一个域包
 

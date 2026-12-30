@@ -458,12 +458,33 @@
 - **复盘条件**：若要"拦住某条业务帧"，只能靠握手规则/操作员挂起（Stop-All）或换能返回 error 的 WS 代理；
   若 CDP 直连成主要路径，补 CDP shim（`Network.webSocketFrameReceived` / `webSocketFrameSent`）。
 
+## D27 · 蓝队检测工程域（blue-detect）：Sigma 子集本地回放，规则质量不代替人（2026-12-30）
+
+- **决定**：P4 蓝队域第一刀做成 `blue-detect` 域包（离线、零出网、`scope.local_paths` 授权日志目录、
+  `R14_evidence_modify` / `R15_rule_publish` 两条红线、禁外传命令，与 source-audit 同构）+ 新包
+  `detecteval/`（Sigma 子集：selection 字段映射/列表、`|contains|startswith|endswith|re|all`、
+  and/or/not/括号、`1 of selection*` / `any of` / `all of` / `all of them`）+ `POST /api/detect/replay`
+  （`rule` + `log_path` → `total`/`matched`/`matches[]` 带 1 起始行号；`log_path` 必须落在
+  `scope.local_paths` 内；未启用规范执行层 409；日志上限 64 MB，默认回 20 条最多 100 条）。
+- **理由**：P4 的"检测工程"最缺的不是生成规则（模型很会写），是**验证**——字段拼错或条件永远为假，
+  报告里照样写"可检出"。回放让平台自己跑样本、给行号，把"能检出"变成可复算证据；选 Sigma 子集而不是
+  接 sigma-cli/后端，是因为纯 Go、无外部依赖、可单测，且能明确报"超出子集"而不是静默不命中。
+  路径授权复用 `localScopeRoots` / `resolveInRoots`（与源码位置核对同一套），不新开文件读取口子。
+- **边界（诚实）**：① 不是完整 Sigma：聚合/关联、`timeframe`、CIDR/通配字段值、多修饰符链未实现，
+  `detection.timeframe` 被忽略；② 只判"规则在样本上命中哪几行"，不评规则质量/覆盖/误报率，也不进
+  三道准入门（findings 门仍是 vulngate）；③ 没有 UI（先用 curl/API）；④ blue-detect 的
+  R14/R15 沿用 source-audit 的 `deny_when` 谓词字面（红线按谓词生效，不是按 id）。
+- **代价**：多一个包（detecteval + 测试）要维护；Sigma 语义不完备意味着"回放通过"只覆盖子集。
+- **复盘条件**：若要覆盖关联/时间窗，接 sigma-cli 或换后端回放并把 detecteval 定位成"快检"；
+  若要 UI 检测规则工作台，再加页面；若蓝队域要进三道门，再定义检测规则的准入门（覆盖率/误报）。
+
 ---
 
 # 下一步（自主执行顺序）
 
 1. **CDP 直连时的 WebSocket 帧捕获**：代理路径（WSS 握手 + 帧记录/判定，2026-12-30，见 D26）已落地；
    剩下 chrome-devtools-mcp 走 CDP 直连、不经代理时——需要小 CDP shim（`Network.webSocketFrameReceived`）。
-2. **P4 蓝队域包**（检测工程 + agentic 攻击者检测规则）、多域报告、测评台（XBOW 104）。
+2. **P4 其余**：多域报告、测评台（XBOW 104）；蓝队检测工程后续——完整 Sigma/后端回放、从红队作业
+   自动产出检测规则、agentic 攻击者检测规则包（`blue-detect` + `detecteval` 已落地，见 D27）。
 3. 规范 6.8/6.9（资金/CSRF）与 3.x 计数器、5.x 样本仍是声明式近似（见 11 §3）。
 4. 首启引导：未配 LLM / 未启用策略时在页面上直接提示（现在只在日志里），减少"任务不跑"的困惑。

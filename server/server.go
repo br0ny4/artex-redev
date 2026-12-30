@@ -860,6 +860,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/traffic/blob", s.getTrafficBlob)
 	mux.HandleFunc("GET /api/traffic/ws", s.getTrafficWS)
 	mux.HandleFunc("GET /api/traffic/ws/frames", s.getTrafficWSFrames)
+
+	// 蓝队检测工程：Sigma 风格规则本地回放（读文件受 scope.local_paths 约束）
+	mux.HandleFunc("POST /api/detect/replay", s.replayDetectionRule)
 	mux.HandleFunc("GET /api/commands", s.pgListCommands)
 	mux.HandleFunc("GET /api/commands/stats", s.pgToolStats) // 按工具聚合调用次数
 	mux.HandleFunc("GET /api/llm/records", s.pgListLLMRecords)

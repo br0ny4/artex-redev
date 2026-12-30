@@ -63,6 +63,7 @@
 | `bounty-recon` | 赏金项目"先测绘后打点" | **只看不动**：无测试账号（C/D/E 无合法通道）、`vuln_samples/send_actions=0`、扫描器突发 0；L3 `R8_intel_read` 只对情报源放行只读方法 |
 | `browser-pentest` | 浏览器/单页应用、登录态与前端 API | 浏览器动作四分类（只读/写/脚本/未知）：写需测试账号、脚本只读取证、未知拒；`runtime.browser` 未声明即关闭 |
 | `malware-triage` | 应急第一小时批量分诊 | **一律不执行样本**（R13 `execute_sample_at_all`）、分诊工具白名单、更紧预算 |
+| `blue-detect` | 蓝队检测工程：Sigma 规则 + 本地日志回放 | 授权范围=日志目录清单（`local_paths`）、零出网、原始证据只读（R14）、规则发布=外发（R15）；`POST /api/detect/replay` 只读 `local_paths` 内文件、未启用策略 409 |
 
 每个域包 = `policy.yaml`（红线/预算/工具白名单）+ `verb-lexicon.yaml`（域内动作词表）
 + `deployment-context.example.yaml`（填写模板）。新增域包按
@@ -104,16 +105,16 @@
 ## 7. 代码规模（相对发布快照 `f4b5c64`）
 
 ```
-24 commits / 92 files changed / +5,977 −191
+24 commits / 92 files changed / +5,977 −191（2026-11-19 快照；之后各轮继续累加，未重算）
 新增文件 29（其中 Go 15、域包 YAML 9、文档 3、工作流 1、前端页 1）
 Go 文件 354 → 369
-新增代码：policy/ 约 5,200 行（含测试）、vulngate/ 739、novelty/ 408、vulnpipe/ 约 300、server 策略/门/候选约 2,400、db 约 900、traffic 约 900（含 WS 记录/判定）
-新增 HTTP 端点 24 个（含 `GET /api/policy/budget`、`GET /api/llm/presets`、`GET /api/traffic/ws` ×2）：policy holds ×2（列表/答复）、mcp presets、finding gate ×10
+新增代码：policy/ 约 5,200 行（含测试）、vulngate/ 739、novelty/ 408、vulnpipe/ 约 300、detecteval/ 约 600（含测试）、server 策略/门/候选约 2,400、db 约 900、traffic 约 900（含 WS 记录/判定）
+新增 HTTP 端点 25 个（含 `GET /api/policy/budget`、`GET /api/llm/presets`、`GET /api/traffic/ws` ×2、`POST /api/detect/replay`）：policy holds ×2（列表/答复）、mcp presets、finding gate ×10
 （门状态查询、反例增删、撞车记录增删、撞车平台代检、撞车复核、PoC 写入/删除、PoC 平台重放）、
 候选 ×7（列表/新建/详情/加跳/删跳/改状态/转结论）
 （status/decisions/chain 三个端点发布快照时已有）
-新增测试函数 133 个（相对基线）：policy +41、guard +3、vulngate +20、novelty +6、vulnpipe +3、server +31、db +2、agent +1、traffic +3、docscheck +1、deploy +4
-（包内总量：policy 82、vulngate 20、novelty 6、vulnpipe 3；2026-12-30 计数）
+新增测试函数 144 个（相对基线）：policy +43、guard +3、vulngate +20、novelty +6、vulnpipe +3、detecteval +6、server +34、db +2、agent +1、traffic +3、docscheck +1、deploy +4
+（包内总量：policy 84、vulngate 20、novelty 6、vulnpipe 3、detecteval 6；2026-12-30 计数）
 ```
 
 ## 8. 没有改的部分（避免误读为"全重写"）

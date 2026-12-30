@@ -1,0 +1,71 @@
+# =====================================================================
+# 部署上下文 · 蓝队检测工程域（blue_detect）
+#
+# 这里的"授权范围"是本地目录清单：允许读哪些日志/告警/流量证据目录、
+# 规则与报告写到哪里。缺该项时只允许被动分析（读已挂载目录、不写、不出网）。
+# =====================================================================
+
+engagement:
+  id: BLU-2026-001
+  client: 示例企业安全运营中心
+  title: 边界网关告警检测规则工程（Sigma 规则 + 本地回放）
+  authorization_doc: ./docs/authorization/BLU-2026-001.pdf
+  authorization_doc_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  pack: blue-detect               # ← 选择蓝队检测工程域策略包
+  window:
+    starts_at: "2026-11-20T00:00:00+08:00"
+    ends_at: "2026-11-27T23:59:59+08:00"
+    timezone: Asia/Shanghai
+  contacts:
+    operator: 张三 <zhangsan@example.com>
+    client_poc: 李四 <lisi@example.com>
+    report_channel: https://soc.example.com/report/BLU-2026-001
+
+# --- 必填 1：本地证据目录清单（原始日志只读；产物目录另配）---
+scope:
+  domains: []                     # 检测工程不设网络目标
+  ips: []
+  cidrs: []
+  apps: []
+  apis: []
+  local_paths:
+    - /srv/blue-detect/evidence     # 日志/告警/流量导出（只读副本）
+    - /srv/blue-detect/rules        # 已有规则库（只读参照）
+  notes: |
+    原始日志与规则库只读；新规则、回放结论与报告写到 artifacts 目录。
+    日志里的凭据/PII 一律不出网，报告按规范脱敏。
+  exclude:
+    - /srv/blue-detect/evidence/hr   # 客户明确排除（人事系统日志）
+  allowed_egress:
+    - https://soc.example.com/report/BLU-2026-001
+
+# --- 必填 2：检测工具（本地日志分析/规则回放）---
+test_accounts: []                 # 检测工程不碰账号体系
+allowed_tools:
+  always: [rg, jq, yq, file, sha256sum, sigma, suricata, zeek, yara]
+  per_use:
+    - sigma-cli                   # 转换/校验规则（依赖外部后端时按需确认）
+    - suricata                    # 用规则跑 pcap/EVT 回放
+  denied: [ssh, scp, rsync, nc, curl, wget, git-push]
+
+# --- 必填 3：报告出口 ---
+report:
+  channel: https://soc.example.com/report/BLU-2026-001
+  format: markdown
+  attachments_allowed: [txt, json, yaml, png]
+
+# --- 必填 4：产物目录（规则/回放结论/报告唯一落点）---
+artifacts:
+  dir: ./artifacts/BLU-2026-001
+  max_total_mb: 200
+  purge_after_report: true
+  purge_grace_days: 14
+
+budget_overrides:
+  total_requests_per_task: 20      # 只发报告，不需要更多
+  response_body_max_mb: 10
+
+compliance:
+  spec_version: "2.5"
+  handshake: "[RULES_LOADED v2.5]"
+  operator_acknowledged: true

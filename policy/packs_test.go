@@ -350,3 +350,69 @@ func TestInstallBrowserPentestPack(t *testing.T) {
 		t.Fatalf("脚本写痕迹应拒，得到 %v(%s)", d.Action, d.Reason)
 	}
 }
+
+// 蓝队检测工程域：离线、零出网、日志目录清单授权；与 source-audit 同构，
+// 但产出的东西是检测规则，因此禁止外传命令 + 证据只读两条红线同样生效。
+func TestPackConfigBlueDetect(t *testing.T) {
+	cfg, err := PackConfig("blue-detect")
+	if err != nil {
+		t.Fatalf("加载 blue-detect: %v", err)
+	}
+	if cfg.Spec.ID != "offline-blue-detect" {
+		t.Fatalf("spec.id=%q", cfg.Spec.ID)
+	}
+	if len(cfg.Scope.EgressAllowlistExtra) != 0 {
+		t.Fatalf("检测工程默认不该有情报回源：%v", cfg.Scope.EgressAllowlistExtra)
+	}
+	deny := strings.Join(cfg.Tools.DefaultDenyBinaries, ",")
+	for _, w := range []string{"ssh", "curl", "wget"} {
+		if !strings.Contains(deny, w) {
+			t.Fatalf("默认禁用命令缺少 %s：%v", w, deny)
+		}
+	}
+	if cfg.Requirements.TestAccounts {
+		t.Fatal("检测工程不应要求 test_accounts")
+	}
+	raw, err := os.ReadFile("blue-detect/policy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"R14_evidence_modify", "R15_rule_publish"} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("红线缺少 %s", want)
+		}
+	}
+}
+
+func TestInstallBlueDetectPack(t *testing.T) {
+	raw, err := os.ReadFile("blue-detect/deployment-context.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	text := strings.ReplaceAll(string(raw), "2026-11-20T00:00:00+08:00",
+		now.Add(-24*time.Hour).Format("2006-01-02T15:04:05-07:00"))
+	text = strings.ReplaceAll(text, "2026-11-27T23:59:59+08:00",
+		now.Add(24*time.Hour).Format("2006-01-02T15:04:05-07:00"))
+	ctxPath := filepath.Join(t.TempDir(), "context.yaml")
+	if err := os.WriteFile(ctxPath, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := InstallFromFile(ctxPath)
+	if err != nil {
+		t.Fatalf("按蓝队域模板安装: %v", err)
+	}
+	defer Install(nil)
+	if eng.Pack() != "blue-detect" {
+		t.Fatalf("pack=%q want blue-detect", eng.Pack())
+	}
+	if eng.RequiresTrafficCapture() {
+		t.Fatal("blue-detect 离线域不该强制录制代理")
+	}
+	if len(eng.Engagement().Scope.LocalPaths) == 0 {
+		t.Fatal("蓝队域必须从上下文带出 local_paths 目录清单")
+	}
+	if d := eng.DecideRequest(context.Background(), "t", Request{Method: "GET", Host: "unknown.example.net", Path: "/"}); d.Action == ActionAllow {
+		t.Fatalf("零出网域包不应放行任意外部主机：%v", d.Action)
+	}
+}
